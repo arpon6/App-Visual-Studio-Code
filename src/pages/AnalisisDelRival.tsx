@@ -244,11 +244,12 @@ function sortPlayersByNumber(rows: RivalPlayerRow[]): RivalPlayerRow[] {
 
 function applyFormation(prev: FieldPlayer[], formation: string): FieldPlayer[] {
   const positions = FORMATIONS[formation]?.positions ?? FORMATIONS[DEFAULT_FORMATION].positions;
+  const playersBySlot = new Map(prev.map((fieldPlayer) => [fieldPlayer.slotId, fieldPlayer.player]));
   return positions.map((pos, idx) => ({
     slotId: idx,
     x: pos.x,
     y: pos.y,
-    player: prev[idx]?.player ?? null,
+    player: playersBySlot.get(idx) ?? null,
   }));
 }
 
@@ -267,8 +268,15 @@ function sanitizeLoadedTeamData(input: Partial<RivalTeamData> | undefined): Riva
     const formation = typeof board?.formation === 'string' && FORMATIONS[board.formation] ? board.formation : DEFAULT_FORMATION;
     const defaultPositions = createFieldPlayers(formation);
     const loadedFieldPlayers = Array.isArray(board?.fieldPlayers) ? board.fieldPlayers : defaultPositions;
+    const loadedBySlot = new Map<number, FieldPlayer>();
+    loadedFieldPlayers.forEach((fieldPlayer) => {
+      const slotId = Number(fieldPlayer.slotId);
+      if (Number.isInteger(slotId) && slotId >= 0 && slotId < defaultPositions.length) {
+        loadedBySlot.set(slotId, fieldPlayer);
+      }
+    });
     const fieldPlayers = defaultPositions.map((base, idx) => {
-      const loaded = loadedFieldPlayers[idx] as FieldPlayer | undefined;
+      const loaded = loadedBySlot.get(idx) ?? loadedFieldPlayers[idx];
       if (!loaded) return base;
       const safeX = Number.isFinite(Number(loaded.x)) ? Number(loaded.x) : base.x;
       const safeY = Number.isFinite(Number(loaded.y)) ? Number(loaded.y) : base.y;

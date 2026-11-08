@@ -120,7 +120,8 @@ function loadBoards(storageKey: string, includeGoalkeeper = true): AbpBoardState
 }
 
 async function fetchBoards(storageTitle: string): Promise<AbpBoardState[] | null> {
-  const { data } = await supabase.from('match_plans').select('tactics').eq('title', storageTitle).maybeSingle();
+  const { data, error } = await supabase.from('match_plans').select('tactics').eq('title', storageTitle).maybeSingle();
+  if (error) throw error;
   if (!data?.tactics || !Array.isArray(data.tactics)) return null;
   return normalizeBoards(data.tactics);
 }
@@ -673,22 +674,30 @@ export function AbpSection({ title, badge, storageKey, supabaseTitle, players, r
   const [editingName, setEditingName] = useState<number | null>(null);
   const [showRepoPicker, setShowRepoPicker] = useState(false);
   const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const saveRevision = useRef(0);
 
   useEffect(() => {
     let isMounted = true;
 
     const syncFromRemote = async () => {
-      const remoteBoards = await fetchBoards(supabaseTitle);
-      if (!isMounted || !remoteBoards) return;
-      const normalizedBoards = normalizeBoards(remoteBoards, includeGoalkeeper);
-      setBoards(normalizedBoards);
-      localStorage.setItem(storageKey, JSON.stringify(normalizedBoards));
+      try {
+        const remoteBoards = await fetchBoards(supabaseTitle);
+        if (!isMounted || !remoteBoards || localStorage.getItem(`${storageKey}__dirty`)) return;
+        const normalizedBoards = normalizeBoards(remoteBoards, includeGoalkeeper);
+        setBoards(normalizedBoards);
+        localStorage.setItem(storageKey, JSON.stringify(normalizedBoards));
+      } catch (error) {
+        console.error('Error cargando pizarra ABP:', supabaseTitle, error);
+        if (isMounted) setSaveError('No se pudo cargar la pizarra desde la nube. Se conserva la copia local.');
+      }
     };
 
     void syncFromRemote();
 
     return () => {
       isMounted = false;
+      if (saveTimeout.current) clearTimeout(saveTimeout.current);
     };
   }, [includeGoalkeeper, storageKey, supabaseTitle]);
 
@@ -696,22 +705,41 @@ export function AbpSection({ title, badge, storageKey, supabaseTitle, players, r
     const normalized = normalizeBoards(next, includeGoalkeeper);
     setBoards(normalized);
     localStorage.setItem(storageKey, JSON.stringify(normalized));
+    const draftUpdatedAt = `${Date.now()}-${++saveRevision.current}`;
+    localStorage.setItem(`${storageKey}__draft_updated_at`, draftUpdatedAt);
+    localStorage.setItem(`${storageKey}__dirty`, '1');
     setSaved(false);
     setSaveError('');
     if (saveTimeout.current) clearTimeout(saveTimeout.current);
     saveTimeout.current = setTimeout(async () => {
       setSaving(true);
-      const { error } = await supabase
-        .from('match_plans')
-        .upsert({ title: supabaseTitle, tactics: normalized }, { onConflict: 'title' });
-      setSaving(false);
-      if (error) {
+      const saveRequest = saveQueue.current.then(async () => {
+        const { error } = await supabase
+          .from('match_plans')
+          .upsert({ title: supabaseTitle, tactics: normalized }, { onConflict: 'title' });
+        if (error) throw error;
+      });
+      saveQueue.current = saveRequest.catch(() => undefined);
+
+      try {
+        await saveRequest;
+        if (localStorage.getItem(`${storageKey}__draft_updated_at`) === draftUpdatedAt) {
+          setSaving(false);
+          localStorage.removeItem(`${storageKey}__dirty`);
+          localStorage.removeItem(`${storageKey}__draft_updated_at`);
+          setSaved(true);
+          setTimeout(() => setSaved(false), 2000);
+        }
+      } catch (error) {
         console.error('Error guardando pizarra ABP:', supabaseTitle, error);
-        setSaveError('No se pudo guardar en la nube. La copia local se conserva.');
-        return;
+        if (localStorage.getItem(`${storageKey}__draft_updated_at`) === draftUpdatedAt) {
+          setSaveError('No se pudo guardar en la nube. La copia local se conserva.');
+        }
+      } finally {
+        if (localStorage.getItem(`${storageKey}__draft_updated_at`) === draftUpdatedAt) {
+          setSaving(false);
+        }
       }
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
     }, 1500);
   }, [includeGoalkeeper, storageKey, supabaseTitle]);
 
