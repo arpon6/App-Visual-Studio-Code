@@ -16,7 +16,14 @@ export interface ParsedActaPdfPlayer extends ActaPdfPlayer {
   titular: boolean;
   goles: number;
   tarjetas: number;
+  tarjetas_rojas: number;
   minutos: number;
+}
+
+export interface ActaPdfCard {
+  x: number;
+  y: number;
+  color: 'yellow' | 'red';
 }
 
 export interface ParsedActaPdf {
@@ -25,6 +32,7 @@ export interface ParsedActaPdf {
   resultado: string;
   competicion: string;
   jugadores: ParsedActaPdfPlayer[];
+  tarjetasSinIdentificar: number;
 }
 
 interface TextRow {
@@ -103,6 +111,7 @@ export function parseFederationActa(
   items: ActaPdfTextItem[],
   pageWidth: number,
   players: ActaPdfPlayer[],
+  cards: ActaPdfCard[] = [],
 ): ParsedActaPdf | null {
   const rows = getRows(items);
   const text = rows.map((row) => row.text).join(' ');
@@ -173,11 +182,13 @@ export function parseFederationActa(
     rival: formatLabel(rivalTeam.str.trim()),
     resultado: `${goalsAtHalfTime}-${goalsAway}`,
     competicion: competitionMatch ? formatLabel(competitionMatch[1].trim()) : '',
+    tarjetasSinIdentificar: 0,
     jugadores: players.map((player) => ({
       ...player,
       titular: false,
       goles: 0,
       tarjetas: 0,
+      tarjetas_rojas: 0,
       minutos: 0,
     })),
   };
@@ -243,7 +254,14 @@ export function parseFederationActa(
         if (!event) return;
         const parsedPlayer = parsedPlayers.get(event.player.id);
         if (!parsedPlayer) return;
-        parsedPlayer.tarjetas += /roja|expulsi[oó]n/i.test(event.text) ? 2 : 1;
+        const eventCards = cards.filter((card) =>
+          card.x < item.x && item.x - card.x < 25 && Math.abs(card.y - item.y) < 7);
+        const nameWords = new Set(normalize(event.player.nombre).split(' '));
+        const description = normalize(event.text).split(' ').filter((word) => !nameWords.has(word)).join(' ');
+        const textRed = /\broja\b|\bexpulsion\b|\bred card\b/.test(description);
+        if (eventCards.length === 0 && !textRed) result.tarjetasSinIdentificar += 1;
+        parsedPlayer.tarjetas += textRed ? 2 : 1;
+        if (textRed || eventCards.some((card) => card.color === 'red')) parsedPlayer.tarjetas_rojas += 1;
       });
   }
 

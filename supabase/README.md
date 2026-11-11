@@ -2,6 +2,14 @@
 
 Esta carpeta contiene los scripts necesarios para migrar datos del proyecto antiguo al nuevo.
 
+## Estadísticas de partidos
+
+Para activar las asistencias y tarjetas rojas, ejecuta `estadisticas-asistencias-rojas.sql`
+en el editor SQL de Supabase. Las actas antiguas conservan sus datos, pero sus tarjetas
+rojas no se pueden deducir de la columna anterior: vuelve a cargar cada PDF y guarda el
+partido para extraerlas. Las asistencias se introducen manualmente al crear o editar cada
+partido y se conservan al volver a importar su PDF.
+
 ## 📋 Requisitos previos
 
 1. **Service Role Keys**: Necesitas las claves de servicio de ambos proyectos

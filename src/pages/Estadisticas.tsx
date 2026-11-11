@@ -3,6 +3,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../lib/AuthContext';
 import { parseFederationActa } from '../lib/parseFederationActa';
+import { extractActaPdfCards } from '../lib/extractActaPdfCards';
 import { useSharedState } from '../lib/useSharedState';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -21,7 +22,9 @@ interface EstadisticasLinea {
   pj: number;
   pt: number;
   goles: number;
+  asistencias: number;
   tarjetas: number;
+  tarjetas_rojas: number;
   minutos: number;
 }
 
@@ -32,7 +35,9 @@ interface EstadisticaActaLinea {
   nombre: string;
   titular: boolean;
   goles: number;
+  asistencias: number;
   tarjetas: number;
+  tarjetas_rojas: number;
   minutos: number;
 }
 
@@ -71,7 +76,7 @@ const smallInputStyle = {
 interface ActaJugador {
   playerId: string;
   dorsal: number; nombre: string; titular: boolean;
-  goles: number; tarjetas: number; minutos: number;
+  goles: number; asistencias: number; tarjetas: number; tarjetas_rojas: number; minutos: number;
 }
 
 interface ActaForm {
@@ -79,7 +84,7 @@ interface ActaForm {
   jugadores: ActaJugador[];
 }
 
-const statsEnCero = (): EstadisticasLinea => ({ pj: 0, pt: 0, goles: 0, tarjetas: 0, minutos: 0 });
+const statsEnCero = (): EstadisticasLinea => ({ pj: 0, pt: 0, goles: 0, asistencias: 0, tarjetas: 0, tarjetas_rojas: 0, minutos: 0 });
 
 const getPlayerKey = (id: string) => String(id);
 
@@ -90,7 +95,9 @@ const createActaJugadores = (players: PlantillaJugador[]): ActaJugador[] =>
     nombre: p.nombre,
     titular: false,
     goles: 0,
+    asistencias: 0,
     tarjetas: 0,
+    tarjetas_rojas: 0,
     minutos: 0,
   }));
 
@@ -104,7 +111,9 @@ const mergeActaJugadores = (players: PlantillaJugador[], current: ActaJugador[])
       nombre: p.nombre,
       titular: prev?.titular ?? false,
       goles: prev?.goles ?? 0,
+      asistencias: prev?.asistencias ?? 0,
       tarjetas: prev?.tarjetas ?? 0,
+      tarjetas_rojas: prev?.tarjetas_rojas ?? 0,
       minutos: prev?.minutos ?? 0,
     };
   });
@@ -142,7 +151,11 @@ function parsearTextoActa(texto: string, jugadores: ActaJugador[]): ActaJugador[
 
       // Tarjetas
       if (/amarilla|yellow/i.test(linea)) j.tarjetas += 1;
-      if (/roja|red card|expuls/i.test(linea)) j.tarjetas += 2;
+      const sinNombre = l.replace(nombre, '').replace(apellido, '');
+      if (/\broja\b|red card|expuls/i.test(sinNombre)) {
+        j.tarjetas += 2;
+        j.tarjetas_rojas += 1;
+      }
     }
   });
 
@@ -205,7 +218,9 @@ function Estadisticas() {
       let pjActas = 0;
       let ptActas = 0;
       let golesActas = 0;
+      let asistenciasActas = 0;
       let tarjetasActas = 0;
+      let rojasActas = 0;
       let minutosActas = 0;
 
       actas.forEach((acta) => {
@@ -219,7 +234,9 @@ function Estadisticas() {
           pjActas += 1;
           if (linea.titular) ptActas += 1;
           golesActas += linea.goles || 0;
+          asistenciasActas += linea.asistencias || 0;
           tarjetasActas += linea.tarjetas || 0;
+          rojasActas += linea.tarjetas_rojas || 0;
           minutosActas += linea.minutos || 0;
         }
       });
@@ -230,7 +247,9 @@ function Estadisticas() {
         pj: pjActas + (ajuste.pj || 0),
         pt: ptActas + (ajuste.pt || 0),
         goles: golesActas + (ajuste.goles || 0),
+        asistencias: asistenciasActas + (ajuste.asistencias || 0),
         tarjetas: tarjetasActas + (ajuste.tarjetas || 0),
+        tarjetas_rojas: rojasActas + (ajuste.tarjetas_rojas || 0),
         minutos: minutosActas + (ajuste.minutos || 0),
       };
     });
@@ -258,7 +277,9 @@ function Estadisticas() {
         ...player,
         titular: linea?.titular ?? false,
         goles: linea?.goles ?? 0,
+        asistencias: linea?.asistencias ?? 0,
         tarjetas: linea?.tarjetas ?? 0,
+        tarjetas_rojas: linea?.tarjetas_rojas ?? 0,
         minutos: linea?.minutos ?? 0,
       };
     });
@@ -329,7 +350,9 @@ function Estadisticas() {
           nombre: linea?.nombre || player.nombre,
           titular: linea?.titular || false,
           goles: linea?.goles || 0,
+          asistencias: linea?.asistencias || 0,
           tarjetas: linea?.tarjetas || 0,
+          tarjetas_rojas: linea?.tarjetas_rojas || 0,
           minutos: linea?.minutos || 0,
         };
       }),
@@ -349,7 +372,7 @@ function Estadisticas() {
 
   const aplicarParser = (texto: string) => {
     const jugadoresParseados = parsearTextoActa(texto, form.jugadores);
-    const conDatos = jugadoresParseados.filter(j => j.titular || j.goles > 0 || j.tarjetas > 0 || j.minutos > 0);
+    const conDatos = jugadoresParseados.filter(j => j.titular || j.goles > 0 || j.asistencias > 0 || j.tarjetas > 0 || j.tarjetas_rojas > 0 || j.minutos > 0);
     setForm(f => ({ ...f, jugadores: jugadoresParseados }));
     setParseMsg(conDatos.length > 0
       ? `✓ Se han detectado datos para ${conDatos.length} jugador${conDatos.length > 1 ? 'es' : ''}. Revisa y ajusta si es necesario.`
@@ -371,7 +394,8 @@ function Estadisticas() {
           if (!('str' in item) || !('transform' in item)) return [];
           return [{ str: item.str, x: item.transform[4], y: item.transform[5] }];
         });
-        const parsed = parseFederationActa(items, page.getViewport({ scale: 1 }).width, players);
+        const cards = await extractActaPdfCards(page);
+        const parsed = parseFederationActa(items, page.getViewport({ scale: 1 }).width, players, cards);
 
         if (!parsed) {
           setParseMsg('⚠ No se ha podido reconocer el acta. Asegúrate de que sea un PDF con texto seleccionable y del formato oficial de partido.');
@@ -395,12 +419,23 @@ function Estadisticas() {
           rival: parsed.rival,
           resultado: parsed.resultado,
           competicion: parsed.competicion,
-          jugadores: parsed.jugadores.map(({ id, ...player }) => ({ ...player, playerId: id })),
+          jugadores: parsed.jugadores.map(({ id, ...player }) => {
+            const existingLine = existingActa?.estadisticas_actas?.find((line) =>
+              line.dorsal === player.dorsal || normalizeName(line.nombre) === normalizeName(player.nombre));
+            const currentPlayer = (existingActa && existingActa.id === editingActaId) || (!existingActa && !editingActaId)
+              ? form.jugadores.find((current) => current.playerId === id)
+              : undefined;
+            return { ...player, playerId: id, asistencias: currentPlayer?.asistencias ?? existingLine?.asistencias ?? 0 };
+          }),
         });
         setParseMsg(
           `✓ Acta leída: ${parsed.rival} ${parsed.resultado} · ${jugadoresConMinutos} jugadores con minutos, `
           + `${parsed.jugadores.reduce((total, player) => total + player.goles, 0)} goles y `
-          + `${parsed.jugadores.reduce((total, player) => total + player.tarjetas, 0)} tarjetas. `
+          + `${parsed.jugadores.reduce((total, player) => total + player.tarjetas, 0)} tarjetas y `
+          + `${parsed.jugadores.reduce((total, player) => total + player.tarjetas_rojas, 0)} rojas. `
+          + (parsed.tarjetasSinIdentificar > 0
+            ? `No se pudo identificar el color de ${parsed.tarjetasSinIdentificar} tarjeta(s); revisa las rojas manualmente. `
+            : '')
           + `${existingActa ? 'Al guardar se actualizará el partido existente.' : 'Revisa los datos y guarda para registrar el partido.'}`,
         );
         return;
@@ -452,6 +487,16 @@ function Estadisticas() {
     setSaving(true);
     setSaveError('');
 
+    const { error: schemaError } = await supabase
+      .from('estadisticas_actas')
+      .select('asistencias, tarjetas_rojas')
+      .limit(1);
+    if (schemaError) {
+      setSaveError('No se pudieron comprobar las columnas de estadísticas. Ejecuta la migración de asistencias y tarjetas rojas en Supabase: ' + schemaError.message);
+      setSaving(false);
+      return;
+    }
+
     let acta: ActaPartido | null = null;
     let errorActa = null;
 
@@ -491,8 +536,8 @@ function Estadisticas() {
     }
 
     const lineas = form.jugadores
-      .filter(j => j.titular || j.goles > 0 || j.tarjetas > 0 || j.minutos > 0)
-      .map(j => ({ acta_id: acta.id, dorsal: j.dorsal, nombre: j.nombre, titular: j.titular, goles: j.goles, tarjetas: j.tarjetas, minutos: j.minutos }));
+      .filter(j => j.titular || j.goles > 0 || j.asistencias > 0 || j.tarjetas > 0 || j.tarjetas_rojas > 0 || j.minutos > 0)
+      .map(j => ({ acta_id: acta.id, dorsal: j.dorsal, nombre: j.nombre, titular: j.titular, goles: j.goles, asistencias: j.asistencias, tarjetas: j.tarjetas, tarjetas_rojas: j.tarjetas_rojas, minutos: j.minutos }));
 
     if (lineas.length > 0) {
       const { error: errorStats } = await supabase.from('estadisticas_actas').insert(lineas);
@@ -615,7 +660,7 @@ function Estadisticas() {
             </div>
           )}
 
-          <table className="list-table" style={{ minWidth: '660px' }}>
+          <table className="list-table" style={{ minWidth: '820px' }}>
             <thead>
               <tr>
                 <th>#</th>
@@ -623,7 +668,9 @@ function Estadisticas() {
                 <th>Posición</th>
                 <th style={{ textAlign: 'center' }}>Titular</th>
                 <th style={{ textAlign: 'center' }}>Goles</th>
+                <th style={{ textAlign: 'center' }}>Asistencias</th>
                 <th style={{ textAlign: 'center' }}>Tarjetas</th>
+                <th style={{ textAlign: 'center' }}>Tarjetas rojas</th>
                 <th style={{ textAlign: 'center' }}>Min.</th>
               </tr>
             </thead>
@@ -645,7 +692,13 @@ function Estadisticas() {
                         <input type="number" min={0} max={20} value={j.goles} onChange={e => handleJugadorChange(idx, 'goles', parseInt(e.target.value) || 0)} style={smallInputStyle} />
                       </td>
                       <td style={{ textAlign: 'center' }}>
+                        <input type="number" min={0} value={j.asistencias} onChange={e => handleJugadorChange(idx, 'asistencias', Math.max(0, parseInt(e.target.value, 10) || 0))} style={smallInputStyle} aria-label={`Asistencias de ${j.nombre}`} />
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
                         <input type="number" min={0} max={3} value={j.tarjetas} onChange={e => handleJugadorChange(idx, 'tarjetas', parseInt(e.target.value) || 0)} style={smallInputStyle} />
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <input type="number" min={0} value={j.tarjetas_rojas} onChange={e => handleJugadorChange(idx, 'tarjetas_rojas', Math.max(0, parseInt(e.target.value, 10) || 0))} style={smallInputStyle} aria-label={`Tarjetas rojas de ${j.nombre}`} />
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <input type="number" min={0} max={120} value={j.minutos} onChange={e => handleJugadorChange(idx, 'minutos', parseInt(e.target.value) || 0)} style={smallInputStyle} />
@@ -663,7 +716,9 @@ function Estadisticas() {
                       </td>
                       <td style={{ textAlign: 'center', color: p.titular ? '#16d67a' : '#7f96bc' }}>{p.titular ? 'Sí' : '—'}</td>
                       <td style={{ textAlign: 'center', color: p.goles > 0 ? '#90f4ae' : '#cdd4f1', fontWeight: p.goles > 0 ? 700 : 400 }}>{p.goles}</td>
+                      <td style={{ textAlign: 'center' }}>{p.asistencias}</td>
                       <td style={{ textAlign: 'center', color: p.tarjetas > 0 ? '#f4c842' : '#cdd4f1' }}>{p.tarjetas}</td>
+                      <td style={{ textAlign: 'center', color: p.tarjetas_rojas > 0 ? '#f44242' : '#cdd4f1' }}>{p.tarjetas_rojas}</td>
                       <td style={{ textAlign: 'center', color: '#7f96bc' }}>{p.minutos > 0 ? `${p.minutos}'` : '—'}</td>
                     </tr>
                   ))}
@@ -703,7 +758,7 @@ function Estadisticas() {
               {actas.length === 0 ? 'Sin partidos registrados' : `${actas.length} partido${actas.length > 1 ? 's' : ''} registrado${actas.length > 1 ? 's' : ''}`}
             </small>
           </div>
-          <table className="list-table" style={{ minWidth: '700px' }}>
+          <table className="list-table" style={{ minWidth: '860px' }}>
             <thead>
               <tr>
                 <th>#</th>
@@ -712,7 +767,9 @@ function Estadisticas() {
                 <th style={{ textAlign: 'center' }}>PJ</th>
                 <th style={{ textAlign: 'center' }}>PT</th>
                 <th style={{ textAlign: 'center' }}>Goles</th>
+                <th style={{ textAlign: 'center' }}>Asistencias</th>
                 <th style={{ textAlign: 'center' }}>Tarjetas</th>
+                <th style={{ textAlign: 'center' }}>Tarjetas rojas</th>
                 <th style={{ textAlign: 'center' }}>Min.</th>
               </tr>
             </thead>
@@ -729,7 +786,9 @@ function Estadisticas() {
                   <td style={{ textAlign: 'center' }}>{p.pj}</td>
                   <td style={{ textAlign: 'center', color: '#7f96bc' }}>{p.pt}</td>
                   <td style={{ textAlign: 'center', color: p.goles > 0 ? '#90f4ae' : '#cdd4f1', fontWeight: p.goles > 0 ? 700 : 400 }}>{p.goles}</td>
+                  <td style={{ textAlign: 'center' }}>{p.asistencias}</td>
                   <td style={{ textAlign: 'center', color: p.tarjetas > 0 ? '#f4c842' : '#cdd4f1' }}>{p.tarjetas}</td>
+                  <td style={{ textAlign: 'center', color: p.tarjetas_rojas > 0 ? '#f44242' : '#cdd4f1' }}>{p.tarjetas_rojas}</td>
                   <td style={{ textAlign: 'center', color: '#7f96bc' }}>{p.minutos > 0 ? `${p.minutos}'` : '0'}</td>
                 </tr>
               ))}
@@ -750,12 +809,13 @@ function Estadisticas() {
                   Poner ajustes a 0
                 </button>
                 <div style={{ overflowX: 'auto' }}>
-                  <table className="list-table" style={{ minWidth: '700px' }}>
+                  <table className="list-table" style={{ minWidth: '860px' }}>
                     <thead>
                       <tr>
                         <th>#</th><th>Jugador</th>
                         <th style={{ textAlign: 'center' }}>PJ</th><th style={{ textAlign: 'center' }}>PT</th>
-                        <th style={{ textAlign: 'center' }}>Goles</th><th style={{ textAlign: 'center' }}>Tarjetas</th>
+                        <th style={{ textAlign: 'center' }}>Goles</th><th style={{ textAlign: 'center' }}>Asistencias</th>
+                        <th style={{ textAlign: 'center' }}>Tarjetas</th><th style={{ textAlign: 'center' }}>Tarjetas rojas</th>
                         <th style={{ textAlign: 'center' }}>Min.</th>
                       </tr>
                     </thead>
@@ -769,7 +829,9 @@ function Estadisticas() {
                             <td style={{ textAlign: 'center' }}><input type="number" min={0} value={ajuste.pj} onChange={(e) => handleManualStatChange(p.id, 'pj', parseInt(e.target.value, 10) || 0)} style={smallInputStyle} /></td>
                             <td style={{ textAlign: 'center' }}><input type="number" min={0} value={ajuste.pt} onChange={(e) => handleManualStatChange(p.id, 'pt', parseInt(e.target.value, 10) || 0)} style={smallInputStyle} /></td>
                             <td style={{ textAlign: 'center' }}><input type="number" min={0} value={ajuste.goles} onChange={(e) => handleManualStatChange(p.id, 'goles', parseInt(e.target.value, 10) || 0)} style={smallInputStyle} /></td>
+                            <td style={{ textAlign: 'center' }}><input type="number" min={0} value={ajuste.asistencias ?? 0} onChange={(e) => handleManualStatChange(p.id, 'asistencias', parseInt(e.target.value, 10) || 0)} style={smallInputStyle} aria-label={`Ajuste de asistencias de ${p.nombre}`} /></td>
                             <td style={{ textAlign: 'center' }}><input type="number" min={0} value={ajuste.tarjetas} onChange={(e) => handleManualStatChange(p.id, 'tarjetas', parseInt(e.target.value, 10) || 0)} style={smallInputStyle} /></td>
+                            <td style={{ textAlign: 'center' }}><input type="number" min={0} value={ajuste.tarjetas_rojas ?? 0} onChange={(e) => handleManualStatChange(p.id, 'tarjetas_rojas', parseInt(e.target.value, 10) || 0)} style={smallInputStyle} aria-label={`Ajuste de tarjetas rojas de ${p.nombre}`} /></td>
                             <td style={{ textAlign: 'center' }}><input type="number" min={0} value={ajuste.minutos} onChange={(e) => handleManualStatChange(p.id, 'minutos', parseInt(e.target.value, 10) || 0)} style={smallInputStyle} /></td>
                           </tr>
                         );

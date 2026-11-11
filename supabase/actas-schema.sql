@@ -16,13 +16,17 @@ create table if not exists estadisticas_actas (
   nombre text not null,
   titular boolean default false,
   goles int default 0,
+  asistencias int not null default 0,
   tarjetas int default 0,
+  tarjetas_rojas int not null default 0,
   minutos int default 0,
   created_at timestamptz default now()
 );
 
 -- Si ya tienes la tabla creada, añade la columna con:
 -- alter table estadisticas_actas add column if not exists minutos int default 0;
+-- alter table estadisticas_actas add column if not exists asistencias int not null default 0;
+-- alter table estadisticas_actas add column if not exists tarjetas_rojas int not null default 0;
 
 -- Políticas RLS (ajusta según tu configuración de auth)
 alter table actas_partidos enable row level security;
