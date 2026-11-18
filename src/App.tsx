@@ -91,7 +91,7 @@ function AppShell() {
       />
       <main ref={mainRef} className="app-main">
         <div className="app-notifications" aria-live="polite">
-          {notifications.some((notification) => notification.id.startsWith('message-')) && (
+          {notifications.length > 0 && (
             <button
               type="button"
               className="app-notifications-dismiss-all"

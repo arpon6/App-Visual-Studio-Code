@@ -3,6 +3,7 @@ import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestor
 import type { UserRole } from './AuthContext';
 import { supabase } from './supabaseClient';
 import { firestore } from './firebaseClient';
+import { allNotificationReadIds, notificationReadId, persistNotificationIds, readNotificationIds, unreadNotifications, wellnessNotificationId } from './notificationReadState';
 
 type AppUser = {
   id: string;
@@ -26,36 +27,9 @@ export type AppNotification = {
   detail: string;
 };
 
-const READ_MESSAGE_IDS_STORAGE_PREFIX = 'app_read_message_ids:';
-const MAX_STORED_READ_MESSAGE_IDS = 500;
-
-function readMessageIds(userId: string) {
-  const stored = localStorage.getItem(`${READ_MESSAGE_IDS_STORAGE_PREFIX}${userId}`);
-  if (!stored) return new Set<string>();
-
-  try {
-    const ids = JSON.parse(stored) as unknown;
-    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
-  } catch {
-    return new Set<string>();
-  }
-}
-
-function persistReadMessageIds(userId: string, ids: Set<string>) {
-  localStorage.setItem(
-    `${READ_MESSAGE_IDS_STORAGE_PREFIX}${userId}`,
-    JSON.stringify([...ids].slice(-MAX_STORED_READ_MESSAGE_IDS))
-  );
-}
-
 function todayISO() {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function todayDisplay() {
-  const date = new Date();
-  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
 }
 
 function isRecipient(message: Message, user: AppUser) {
@@ -81,50 +55,66 @@ export function useAppNotifications(user: AppUser | null) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const previousIdsRef = useRef<Set<string> | null>(null);
   const messageIdsRef = useRef<Set<string>>(new Set());
+  const wellnessIdsRef = useRef<Set<string>>(new Set());
+  const readIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    setNotifications([]);
+    previousIdsRef.current = null;
+    messageIdsRef.current = new Set();
+    wellnessIdsRef.current = new Set();
+    readIdsRef.current = new Set();
     if (!user) {
-      setNotifications([]);
-      previousIdsRef.current = null;
-      messageIdsRef.current = new Set();
       return;
     }
 
     let cancelled = false;
     const isJugador = user.role === 'jugador' && Boolean(user.player_id);
-    const readIds = readMessageIds(user.id);
+    try {
+      readIdsRef.current = readNotificationIds(localStorage, user.id);
+    } catch (error) {
+      console.error('No se pudo recuperar el estado de las alertas vistas:', error);
+      window.alert('No se pudo recuperar el estado de las alertas vistas.');
+    }
 
     // Wellness/calendario siguen en Supabase (ya acotados a hoy y al propio jugador); solo aplica a rol jugador.
     const loadWellness = async () => {
+      const date = todayISO();
+      const [year, month, day] = date.split('-');
+      const displayDate = `${day}/${month}/${year}`;
       const [{ data: calendarRows }, { data: responseRows }] = await Promise.all([
         isJugador
-          ? supabase.from('calendar_events').select('date, type').eq('date', todayDisplay())
+          ? supabase.from('calendar_events').select('date, type').eq('date', displayDate)
           : Promise.resolve({ data: [] }),
         isJugador
-          ? supabase.from('wellness_responses').select('event_type, molestias').eq('player_id', String(user.player_id)).eq('event_date', todayISO())
+          ? supabase.from('wellness_responses').select('event_type, molestias').eq('player_id', String(user.player_id)).eq('event_date', date)
           : Promise.resolve({ data: [] }),
       ]);
 
-      if (cancelled) return;
+      if (cancelled || date !== todayISO()) return;
 
-      const hasTraining = (calendarRows || []).some((event: { date: string; type: string }) => event.date === todayDisplay() && event.type === 'entrenamiento');
-      const hasMatch = (calendarRows || []).some((event: { date: string; type: string }) => event.date === todayDisplay() && event.type === 'partido');
+      const hasTraining = (calendarRows || []).some((event: { date: string; type: string }) => event.date === displayDate && event.type === 'entrenamiento');
+      const hasMatch = (calendarRows || []).some((event: { date: string; type: string }) => event.date === displayDate && event.type === 'partido');
       const responses = (responseRows || []) as Array<{ event_type?: string; molestias?: string | null }>;
       const wellnessNotifications: AppNotification[] = [];
 
       if (isJugador && hasTraining) {
         if (!responses.some((response) => responseHasType(response, 'pre_entrenamiento'))) {
-          wellnessNotifications.push({ id: 'wellness-pre', section: 'Wellness', title: 'Wellness pendiente', detail: 'Completa el cuestionario PRE de hoy.' });
+          wellnessNotifications.push({ id: wellnessNotificationId('pre', date), section: 'Wellness', title: 'Wellness pendiente', detail: 'Completa el cuestionario PRE de hoy.' });
         }
         if (!responses.some((response) => responseHasType(response, 'post_entrenamiento'))) {
-          wellnessNotifications.push({ id: 'wellness-post', section: 'Wellness', title: 'Wellness pendiente', detail: 'Completa el cuestionario POST de hoy.' });
+          wellnessNotifications.push({ id: wellnessNotificationId('post', date), section: 'Wellness', title: 'Wellness pendiente', detail: 'Completa el cuestionario POST de hoy.' });
         }
       }
       if (isJugador && hasMatch && !responses.some((response) => responseHasType(response, 'partido'))) {
-        wellnessNotifications.push({ id: 'wellness-match', section: 'Wellness', title: 'Wellness pendiente', detail: 'Completa el formulario de partido de hoy.' });
+        wellnessNotifications.push({ id: wellnessNotificationId('match', date), section: 'Wellness', title: 'Wellness pendiente', detail: 'Completa el formulario de partido de hoy.' });
       }
 
-      setNotifications((previous) => [...previous.filter((item) => item.id.startsWith('message-')), ...wellnessNotifications].slice(0, 8));
+      wellnessIdsRef.current = new Set(wellnessNotifications.map((item) => item.id));
+      setNotifications((previous) => [
+        ...previous.filter((item) => item.id.startsWith('message-')),
+        ...unreadNotifications(wellnessNotifications, readIdsRef.current),
+      ].slice(0, 8));
     };
 
     void loadWellness();
@@ -142,7 +132,7 @@ export function useAppNotifications(user: AppUser | null) {
       const newOnes = (previousIdsRef.current
         ? combined.filter(({ message }) => !previousIdsRef.current!.has(message.id))
         : combined
-      ).filter(({ message }) => !readIds.has(message.id));
+      ).filter(({ message }) => !readIdsRef.current.has(message.id));
       previousIdsRef.current = currentIds;
       if (newOnes.length === 0) return;
       const messageNotifications = newOnes.map(({ message, section }) => ({
@@ -173,22 +163,34 @@ export function useAppNotifications(user: AppUser | null) {
     };
   }, [user]);
 
-  const dismissNotification = (id: string) => {
-    if (id.startsWith('message-') && user) {
-      const ids = readMessageIds(user.id);
-      ids.add(id.slice('message-'.length));
-      persistReadMessageIds(user.id, ids);
+  const markRead = (idsToMark: Iterable<string>): boolean => {
+    if (!user) return false;
+    try {
+      const ids = readNotificationIds(localStorage, user.id);
+      for (const id of idsToMark) {
+        ids.delete(id);
+        ids.add(id);
+      }
+      readIdsRef.current = persistNotificationIds(localStorage, user.id, ids, todayISO());
+      return true;
+    } catch (error) {
+      console.error('No se pudieron guardar las alertas vistas:', error);
+      window.alert('No se pudieron guardar las alertas vistas. Inténtalo de nuevo.');
+      return false;
     }
-    setNotifications((previous) => previous.filter((item) => item.id !== id));
+  };
+
+  const dismissNotification = (id: string) => {
+    if (markRead([notificationReadId(id)])) {
+      setNotifications((previous) => previous.filter((item) => item.id !== id));
+    }
   };
 
   const markAllNotificationsAsRead = () => {
-    if (user && messageIdsRef.current.size > 0) {
-      const ids = readMessageIds(user.id);
-      messageIdsRef.current.forEach((id) => ids.add(id));
-      persistReadMessageIds(user.id, ids);
+    const ids = allNotificationReadIds(messageIdsRef.current, wellnessIdsRef.current, notifications);
+    if (markRead(ids)) {
+      setNotifications([]);
     }
-    setNotifications((previous) => previous.filter((item) => !item.id.startsWith('message-')));
   };
 
   return { notifications, dismissNotification, markAllNotificationsAsRead };

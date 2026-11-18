@@ -3,6 +3,7 @@ import './CortadorDeVideo.css';
 import { usePlantilla } from '../lib/usePlantilla';
 import { useSharedState } from '../lib/useSharedState';
 import { supabase } from '../lib/supabaseClient';
+import { createCutEndMonitor, formatCutTime, lastTwentySeconds } from '../lib/videoCutTiming';
 
 declare global {
   interface Window {
@@ -126,7 +127,7 @@ function formatDuration(seconds: number) {
 function parseDuration(input: string): number {
   if (!input) return 0;
   input = input.trim();
-  if (/^\d+$/.test(input)) return Number(input);
+  if (/^\d+(?:\.\d+)?$/.test(input)) return Number(input);
   const parts = input.split(':').map(p => p.trim()).filter(Boolean).map(Number).reverse();
   let secs = 0;
   if (parts[0]) secs += parts[0];
@@ -282,11 +283,6 @@ function CortadorDeVideo() {
       return next;
     });
   };
-  // Referencia siempre actualizada: el listener de atajos de teclado solo se vuelve a registrar
-  // cuando cambia videoMode, así que debe leer setCuts/cutName por ref para no escribir cortes
-  // en la key del partido anterior tras cambiar de partido sin tocar el modo de vídeo.
-  const setCutsRef = useRef(setCuts);
-  setCutsRef.current = setCuts;
   const setCategories = (fn: Category[] | ((prev: Category[]) => Category[])) => {
     setCategoriesState(prev => {
       const next = typeof fn === 'function' ? fn(prev) : fn;
@@ -319,12 +315,13 @@ function CortadorDeVideo() {
   const [editEndValue, setEditEndValue] = useState<number | null>(null);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [cutName, setCutName] = useState('');
-  const cutNameRef = useRef(cutName);
-  cutNameRef.current = cutName;
+  const createCutRef = useRef<(categoryId: string) => void>(() => {});
   const [fullscreenPreviewId, setFullscreenPreviewId] = useState<string | null>(null);
   const [playingCutId, setPlayingCutId] = useState<string | null>(null);
+  const [mainPreviewCutId, setMainPreviewCutId] = useState<string | null>(null);
   const [cutPlayToken, setCutPlayToken] = useState<Record<string, number>>({});
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [editingPreview, setEditingPreview] = useState<{ end: number } | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const activeCutRef = useRef<Cut | null>(null);
 
@@ -335,9 +332,7 @@ function CortadorDeVideo() {
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
 
   const categoriesRef = useRef(categories);
-  const playerReadyRef = useRef(playerReady);
   useEffect(() => { categoriesRef.current = categories; }, [categories]);
-  useEffect(() => { playerReadyRef.current = playerReady; }, [playerReady]);
 
   const groupedCuts = useMemo(() =>
     categories.map((category) => ({ category, cuts: cuts.filter((c) => c.categoryId === category.id) })),
@@ -614,23 +609,7 @@ function CortadorDeVideo() {
       const category = categoriesRef.current.find((c) => c.shortcut === combo);
       if (!category) return;
       e.preventDefault();
-      const time = videoMode === 'file' && localVideoRef.current
-        ? localVideoRef.current.currentTime
-        : (() => { const t = ytPlayerRef.current?.getCurrentTime?.(); return (t != null && !Number.isNaN(t)) ? t : lastKnownTimeRef.current; })();
-      const end = Math.floor(time);
-      const start = Math.max(0, end - 20);
-      const cut: Cut = {
-        id: `${category.id}-${Date.now()}`,
-        categoryId: category.id,
-        label: cutNameRef.current.trim() || `${category.label} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-        start, end,
-        createdAt: new Date().toISOString(),
-        player_id: null,
-        player_ids: null,
-      };
-      setCutsRef.current((prev) => [cut, ...prev]);
-      setStatusMessage(`Corte guardado en ${category.label}: ${formatDuration(start)} → ${formatDuration(end)}`);
-      setCutName('');
+      createCutRef.current(category.id);
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
@@ -642,12 +621,14 @@ function CortadorDeVideo() {
     const category = categoriesRef.current.find((c) => c.id === categoryId);
     if (!category) return;
 
-    const time = videoMode === 'file' && localVideoRef.current
-      ? localVideoRef.current.currentTime
-      : (() => { const t = ytPlayerRef.current?.getCurrentTime?.(); return (t != null && !Number.isNaN(t)) ? t : lastKnownTimeRef.current; })();
-
-    const end = Math.floor(time);
-    const start = Math.max(0, end - 20);
+    const time = videoMode === 'file'
+      ? (localVideoRef.current?.readyState ? localVideoRef.current.currentTime : null)
+      : (playerReady ? ytPlayerRef.current?.getCurrentTime?.() : null);
+    if (typeof time !== 'number' || !Number.isFinite(time) || time < 0) {
+      setStatusMessage('Carga un vídeo y espera a que esté listo antes de guardar un corte.');
+      return;
+    }
+    const { start, end } = lastTwentySeconds(time);
 
     const cut: Cut = {
       id: `${categoryId}-${Date.now()}`,
@@ -661,9 +642,10 @@ function CortadorDeVideo() {
     };
 
     setCuts(prev => [cut, ...prev]);
-    setStatusMessage(`Corte guardado en ${category.label}: ${formatDuration(start)} → ${formatDuration(end)}`);
+    setStatusMessage(`Corte guardado en ${category.label}: ${formatCutTime(start)} → ${formatCutTime(end)}`);
     setCutName('');
   };
+  createCutRef.current = createCutForCategory;
 
   const handleAssignPlayers = (cutId: string, playerIds: string[] | null) => {
     setCuts(prev => prev.map(c => c.id === cutId ? {
@@ -737,10 +719,11 @@ function CortadorDeVideo() {
   };
 
   useEffect(() => {
-    if (!playingCutId) return;
-    const cut = cuts.find((c) => c.id === playingCutId);
+    if (!mainPreviewCutId) return;
+    const cut = cuts.find((c) => c.id === mainPreviewCutId);
     if (!cut) return;
 
+    const hasReachedEnd = createCutEndMonitor(cut.end);
     const checkEnd = () => {
       let currentTime: number | null = null;
       if (videoMode === 'file' && localVideoRef.current) {
@@ -749,33 +732,50 @@ function CortadorDeVideo() {
         const t = ytPlayerRef.current.getCurrentTime();
         currentTime = typeof t === 'number' && !Number.isNaN(t) ? t : null;
       }
-      if (currentTime == null) return;
-      if (currentTime >= cut.end - 0.1) {
+      if (hasReachedEnd(currentTime)) {
         if (videoMode === 'file' && localVideoRef.current) {
           localVideoRef.current.pause();
         } else if (ytPlayerRef.current?.pauseVideo) {
           ytPlayerRef.current.pauseVideo();
         }
-        setPlayingCutId(null);
+        setMainPreviewCutId(null);
         activeCutRef.current = null;
       }
     };
 
-    const interval = window.setInterval(checkEnd, 200);
+    const interval = window.setInterval(checkEnd, 50);
     return () => window.clearInterval(interval);
-  }, [playingCutId, videoMode, cuts]);
+  }, [mainPreviewCutId, videoMode, cuts]);
+
+  useEffect(() => {
+    if (editingPreview === null) return;
+    const hasReachedEnd = createCutEndMonitor(editingPreview.end);
+    const checkEnd = () => {
+      const currentTime = videoMode === 'file'
+        ? localVideoRef.current?.currentTime
+        : ytPlayerRef.current?.getCurrentTime?.();
+      if (!hasReachedEnd(currentTime)) return;
+      if (videoMode === 'file') localVideoRef.current?.pause();
+      else ytPlayerRef.current?.pauseVideo?.();
+      setEditingPreview(null);
+    };
+    const interval = window.setInterval(checkEnd, 50);
+    return () => window.clearInterval(interval);
+  }, [editingPreview, videoMode]);
 
   const handlePreviewTimeUpdate = (cut: Cut) => (e: React.SyntheticEvent<HTMLVideoElement>) => {
     const target = e.currentTarget;
-    if (target.currentTime >= cut.end - 0.1) {
+    if (target.currentTime >= cut.end) {
       target.pause();
       setPlayingCutId(null);
     }
   };
 
   const handlePlayCut = (cut: Cut) => {
+    setEditingPreview(null);
     activeCutRef.current = cut;
     setPlayingCutId(cut.id);
+    setMainPreviewCutId(cut.id);
     // fuerza el remontaje del elemento de vista previa aunque sea el mismo corte recién terminado
     setCutPlayToken((prev) => ({ ...prev, [cut.id]: (prev[cut.id] || 0) + 1 }));
     if (videoMode === 'file' && localVideoRef.current) {
@@ -986,7 +986,8 @@ function CortadorDeVideo() {
           />
         </div>
         <div className="video-helpers">
-          <p>Pulsa cualquier categoría de la botonera para guardar un corte. El nombre se conservará y aparecerá como miniatura.</p>
+          <p>Pulsa cualquier categoría para guardar los últimos 20 segundos del vídeo, independientemente de la velocidad de reproducción. El nombre se conservará y aparecerá como miniatura.</p>
+          {videoMode === 'url' && <p>En YouTube, la reproducción del corte puede empezar antes por las limitaciones de precisión del reproductor.</p>}
           {statusMessage && <p className="status-text">{statusMessage}</p>}
         </div>
       </div>
@@ -1098,7 +1099,7 @@ function CortadorDeVideo() {
                               onChange={(e) => setCuts((prev) => prev.map((c) => c.id === cut.id ? { ...c, label: e.target.value } : c))}
                               style={{ width: '100%', background: '#111827', border: '1px solid #334155', borderRadius: 8, padding: '0.45rem', color: '#fff' }}
                             />
-                            <p style={{ margin: 0 }}>{formatDuration(cut.start)} → {formatDuration(cut.end)}</p>
+                            <p style={{ margin: 0 }}>{formatCutTime(cut.start)} → {formatCutTime(cut.end)}</p>
                           </div>
                         </div>
 
@@ -1196,9 +1197,9 @@ function CortadorDeVideo() {
                       <div style={{ display: 'grid', gap: '0.5rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                           <label style={{ color: '#fff', minWidth: 70 }}>Inicio</label>
-                          <input type="text" value={formatDuration(start)} onChange={(e) => setEditStartValue(parseDuration(e.target.value))} style={{ width: 120 }} />
+                          <input type="text" value={formatCutTime(start)} onChange={(e) => setEditStartValue(parseDuration(e.target.value))} style={{ width: 120 }} />
                           <label style={{ color: '#fff', minWidth: 50 }}>Fin</label>
-                          <input type="text" value={formatDuration(end)} onChange={(e) => setEditEndValue(parseDuration(e.target.value))} style={{ width: 120 }} />
+                          <input type="text" value={formatCutTime(end)} onChange={(e) => setEditEndValue(parseDuration(e.target.value))} style={{ width: 120 }} />
                           <label style={{ color: '#fff', minWidth: 80 }}>Categoría</label>
                           <select value={editingCategoryId ?? c.categoryId} onChange={(e) => setEditingCategoryId(e.target.value)} style={{ width: 220, background: '#111827', border: '1px solid #334155', borderRadius: 8, color: '#fff', padding: '0.45rem' }}>
                             {categories.map((category) => (
@@ -1211,8 +1212,8 @@ function CortadorDeVideo() {
 
                         <div className="timeline-editor" style={{ display: 'grid', gap: '0.5rem' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', color: '#d1d5db', fontSize: '0.95rem' }}>
-                            <span>Inicio: {formatDuration(start)}</span>
-                            <span>Fin: {formatDuration(end)}</span>
+                            <span>Inicio: {formatCutTime(start)}</span>
+                            <span>Fin: {formatCutTime(end)}</span>
                           </div>
                           <input type="range" min={min} max={max} step={0.1} value={start} onChange={(e) => {
                             const v = Number(e.target.value);
@@ -1232,28 +1233,37 @@ function CortadorDeVideo() {
                             const s = Math.max(0, Math.min(editStartValue, editEndValue - 0.1));
                             const e = Math.max(s + 0.1, editEndValue);
                             const editedId = editingCutId;
-                            setCuts(prev => prev.map(x => x.id === editedId ? { ...x, start: Number(s.toFixed(2)), end: Number(e.toFixed(2)), categoryId: editingCategoryId || x.categoryId, annotations: editingAnnotations } : x));
+                            setCuts(prev => prev.map(x => x.id === editedId ? { ...x, start: Number(s.toFixed(3)), end: Number(e.toFixed(3)), categoryId: editingCategoryId || x.categoryId, annotations: editingAnnotations } : x));
                             setEditingCutId(null); setEditStartValue(null); setEditEndValue(null); setEditingCategoryId(null);
                             // refresh preview immediately
                             if (editedId) {
                               setFullscreenPreviewId(null);
                             }
                           }}>Guardar</button>
-                          <button type="button" className="secondary-button" onClick={() => { setEditingCutId(null); setEditStartValue(null); setEditEndValue(null); setEditingCategoryId(null); }}>Cancelar</button>
+                          <button type="button" className="secondary-button" onClick={() => { setEditingPreview(null); setEditingCutId(null); setEditStartValue(null); setEditEndValue(null); setEditingCategoryId(null); }}>Cancelar</button>
                           <button type="button" className="secondary-button" onClick={() => {
                             // Play preview between start and end
-                            if (videoMode === 'file' && localVideoRef.current) {
-                              localVideoRef.current.currentTime = start;
-                              localVideoRef.current.play();
-                              setStatusMessage(`Vista previa: ${formatDuration(start)} → ${formatDuration(end)}`);
-                              const t = setTimeout(() => { localVideoRef.current?.pause(); clearTimeout(t); }, Math.max(1000, (end - start) * 1000));
+                            setPlayingCutId(null);
+                            setMainPreviewCutId(null);
+                            if (end <= start) {
+                              setStatusMessage('El final del corte debe ser posterior al inicio.');
                               return;
                             }
-                            if (ytPlayerRef.current && playerReady) {
+                            if (videoMode === 'file' && localVideoRef.current) {
+                              setEditingPreview({ end });
+                              localVideoRef.current.currentTime = start;
+                              localVideoRef.current.play();
+                              setStatusMessage(`Vista previa: ${formatCutTime(start)} → ${formatCutTime(end)}`);
+                              return;
+                            }
+                            if (videoMode === 'url' && ytPlayerRef.current && playerReady) {
+                              setEditingPreview({ end });
                               ytPlayerRef.current.seekTo(start, true);
                               ytPlayerRef.current.playVideo();
-                              setStatusMessage(`Vista previa: ${formatDuration(start)} → ${formatDuration(end)}`);
-                              const t2 = setTimeout(() => { ytPlayerRef.current.pauseVideo?.(); clearTimeout(t2); }, Math.max(1000, (end - start) * 1000));
+                              setStatusMessage(`Vista previa: ${formatCutTime(start)} → ${formatCutTime(end)}`);
+                            } else {
+                              setEditingPreview(null);
+                              setStatusMessage('Carga primero un vídeo para reproducir el corte.');
                             }
                           }}>Vista previa</button>
                         </div>

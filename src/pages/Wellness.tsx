@@ -31,7 +31,8 @@ const WELLNESS_DASHBOARD_TEST_OPTIONS: { type: WellnessTestType; label: string; 
 ];
 
 function isValidWellnessPlayer(jugador: { nombre: string; dorsal: number | null }) {
-  return jugador.dorsal !== 0 && Boolean(jugador.nombre.trim());
+  const excludedPlayers = ['Pablo Baños'];
+  return jugador.dorsal !== 0 && Boolean(jugador.nombre.trim()) && !excludedPlayers.includes(jugador.nombre.trim());
 }
 
 async function exportWellnessSection(selector: string, fileName: string) {
