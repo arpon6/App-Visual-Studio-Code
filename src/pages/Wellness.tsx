@@ -143,7 +143,32 @@ function parseWellnessPayloadText(raw: string | null | undefined): WellnessStore
 
 function parseWellnessStoredPayload(response: WellnessResponse | null): WellnessStoredPayload {
   if (!response) return {};
-  return parseWellnessPayloadText(response.molestias?.trim());
+  
+  // Intentar primero deserializar desde molestias (backward compatibility)
+  const payload = parseWellnessPayloadText(response.molestias?.trim());
+  
+  // Pero si las columnas directas animo/fisico/rpe tienen valores, usarlos como source of truth
+  if (response.animo != null || response.fisico != null || response.rpe != null) {
+    // Determinar el tipo de test por el contenido del payload
+    if (payload.pre) {
+      payload.pre.animo = response.animo ?? payload.pre.animo;
+      payload.pre.fisico = response.fisico ?? payload.pre.fisico;
+    } else if (payload.post) {
+      payload.post.rpe = response.rpe ?? payload.post.rpe;
+    } else if (payload.partido || payload.partidoPre || payload.partidoPost) {
+      // Para partido, mantener los valores del payload (molestias)
+    } else if (response.rpe != null) {
+      // Si solo tenemos rpe, es post_entrenamiento
+      payload.post = { rpe: response.rpe };
+    } else {
+      // Si tenemos animo/fisico, es pre_entrenamiento
+      if (response.animo != null || response.fisico != null) {
+        payload.pre = { animo: response.animo ?? 3, fisico: response.fisico ?? 3 };
+      }
+    }
+  }
+  
+  return payload;
 }
 
 function normalizeMatchPayload(payload: WellnessStoredPayload): WellnessStoredPayload {
@@ -254,6 +279,20 @@ function readLocalWellnessResponses() {
 
 async function syncWellnessRecordToSupabase(record: LocalWellnessRecord): Promise<SyncResult> {
   try {
+    // Validate values are within expected ranges
+    if (record.animo != null && (record.animo < 1 || record.animo > 10)) {
+      console.warn(`Invalid animo value: ${record.animo}, clamping to [1,10]`);
+      record.animo = Math.max(1, Math.min(10, record.animo));
+    }
+    if (record.fisico != null && (record.fisico < 1 || record.fisico > 10)) {
+      console.warn(`Invalid fisico value: ${record.fisico}, clamping to [1,10]`);
+      record.fisico = Math.max(1, Math.min(10, record.fisico));
+    }
+    if (record.rpe != null && (record.rpe < 1 || record.rpe > 10)) {
+      console.warn(`Invalid rpe value: ${record.rpe}, clamping to [1,10]`);
+      record.rpe = Math.max(1, Math.min(10, record.rpe));
+    }
+    
     // upsert atomico: evita el hueco delete+insert donde un fallo de red/validacion
     // entre ambas llamadas borraba la respuesta anterior sin guardar la nueva.
     const { error: upsertError } = await supabase
@@ -382,7 +421,10 @@ function WellnessSlider({ value, onChange, min = 1, max = 10, colorClass, labelM
         disabled={disabled}
         className={`wellness-slider ${colorClass}`}
         style={{ '--pct': `${pct}%` } as React.CSSProperties}
-        onChange={e => onChange(Number(e.target.value))}
+        onChange={e => {
+          const val = Number(e.target.value);
+          if (!Number.isNaN(val)) onChange(Math.max(min, Math.min(max, val)));
+        }}
       />
       <div className="wellness-slider-range"><span>{labelMin} ({min})</span><span>MÁXIMO ({max})</span></div>
     </>
@@ -852,17 +894,22 @@ function WellnessJugador({ playerId }: { playerId: string }) {
     setSaving(true);
     setStatusMsg('');
 
+    // Validate values before saving
+    const validAnimo = testType === 'pre_entrenamiento' && animo != null ? Math.max(1, Math.min(5, Math.round(Number(animo)))) : null;
+    const validFisico = testType === 'pre_entrenamiento' && fisico != null ? Math.max(1, Math.min(5, Math.round(Number(fisico)))) : null;
+    const validRpe = testType === 'post_entrenamiento' && rpe != null ? Math.max(1, Math.min(5, Math.round(Number(rpe)))) : null;
+
     const localRecord: LocalWellnessRecord = {
       player_id: playerId,
       event_date: today,
       event_type: testType,
-      rpe: testType === 'post_entrenamiento' ? rpe : null,
-      animo: testType === 'pre_entrenamiento' ? animo : null,
-      fisico: testType === 'pre_entrenamiento' ? fisico : null,
+      rpe: validRpe,
+      animo: validAnimo,
+      fisico: validFisico,
       molestias: serializeWellnessPayload(buildWellnessStoredPayload(parseWellnessPayloadText(null), testType, {
-        animo: testType === 'pre_entrenamiento' ? animo : null,
-        fisico: testType === 'pre_entrenamiento' ? fisico : null,
-        rpe: testType === 'post_entrenamiento' ? rpe : null,
+        animo: validAnimo,
+        fisico: validFisico,
+        rpe: validRpe,
         comentario: comentario.trim() || null,
       })),
       updated_at: new Date().toISOString(),

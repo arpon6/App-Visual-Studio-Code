@@ -46,11 +46,24 @@ function buildFullName(player: Record<string, unknown>): string {
   return fields.join(' ').trim();
 }
 
-function monthDayFromISO(isoDate: string): string | null {
-  const value = String(isoDate || '').trim();
+function monthDayFromBirthDate(birthDate: string): string | null {
+  const value = String(birthDate || '').trim();
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return null;
-  return `${match[2]}-${match[3]}`;
+  if (match) return `${match[2]}-${match[3]}`;
+
+  const dmy = value.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) return `${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  return null;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[character] || character));
 }
 
 export default async function handler(req: Req, res: Res) {
@@ -122,6 +135,14 @@ export default async function handler(req: Req, res: Res) {
     return res.status(200).json({ ok: true, skipped: 'Already processed today', date: todayIso });
   }
 
+  const releaseLock = async () => {
+    const { error } = await supabase
+      .from('birthday_email_notifications')
+      .delete()
+      .eq('notification_date', todayIso);
+    if (error) console.error('[notify-birthday-admin] failed releasing lock', { message: error.message });
+  };
+
   const { data: players, error: playersError } = await supabase
     .from('plantilla')
     .select('id, first_name, last_name1, last_name2, birth_date')
@@ -129,11 +150,12 @@ export default async function handler(req: Req, res: Res) {
 
   if (playersError) {
     console.error('[notify-birthday-admin] players query error', { message: playersError.message });
+    await releaseLock();
     return res.status(500).json({ error: 'Failed loading birthdays', details: playersError.message });
   }
 
   const birthdayPlayers = (players || [])
-    .filter((p) => monthDayFromISO(String((p as Record<string, unknown>).birth_date ?? '')) === todayMonthDay)
+    .filter((p) => monthDayFromBirthDate(String((p as Record<string, unknown>).birth_date ?? '')) === todayMonthDay)
     .map((p) => ({
       id: (p as Record<string, unknown>).id,
       fullName: buildFullName(p as Record<string, unknown>) || 'Jugador sin nombre',
@@ -142,7 +164,7 @@ export default async function handler(req: Req, res: Res) {
 
   if (birthdayPlayers.length === 0) {
     console.log('[notify-birthday-admin] no birthdays today', { date: todayIso });
-    await supabase
+    const { error } = await supabase
       .from('birthday_email_notifications')
       .update({
         sent_at: new Date().toISOString(),
@@ -151,42 +173,39 @@ export default async function handler(req: Req, res: Res) {
         status: 'no_birthdays',
       })
       .eq('notification_date', todayIso);
+    if (error) {
+      console.error('[notify-birthday-admin] failed recording no birthdays', { message: error.message });
+      await releaseLock();
+      return res.status(500).json({ error: 'Failed recording notification', details: error.message });
+    }
 
     return res.status(200).json({ ok: true, message: 'No hay cumpleaños hoy', date: todayIso });
   }
 
-  const { data: admins, error: adminsError } = await supabase
+  const { data: staff, error: staffError } = await supabase
     .from('app_users')
     .select('email, role')
-    .in('role', ['SUPER_ADMIN', 'admin'])
-    .not('email', 'is', null);
+    .in('role', ['SUPER_ADMIN', 'admin', 'entrenador', 'cuerpo_tecnico', 'preparador_fisico', 'directivo']);
 
-  if (adminsError) {
-    console.error('[notify-birthday-admin] admins query error', { message: adminsError.message });
-    return res.status(500).json({ error: 'Failed loading admin users', details: adminsError.message });
+  if (staffError) {
+    console.error('[notify-birthday-admin] staff query error', { message: staffError.message });
+    await releaseLock();
+    return res.status(500).json({ error: 'Failed loading staff users', details: staffError.message });
   }
 
-  const to = Array.from(new Set((admins || [])
-    .map((u) => String((u as Record<string, unknown>).email || '').trim())
+  const missingEmails = (staff || []).filter((u) => !String(u.email || '').trim()).length;
+  const to = Array.from(new Set((staff || [])
+    .map((u) => String(u.email || '').trim().toLowerCase())
     .filter(Boolean)));
 
-  if (to.length === 0) {
-    console.warn('[notify-birthday-admin] no admin emails', { date: todayIso, birthdays: birthdayPlayers.length });
-    await supabase
-      .from('birthday_email_notifications')
-      .update({
-        sent_at: new Date().toISOString(),
-        admins_count: 0,
-        birthdays_count: birthdayPlayers.length,
-        status: 'no_admin_emails',
-      })
-      .eq('notification_date', todayIso);
-
-    return res.status(200).json({ ok: true, message: 'Sin correos admin para notificar', date: todayIso });
+  if (to.length === 0 || missingEmails > 0) {
+    console.error('[notify-birthday-admin] missing staff emails', { date: todayIso, missingEmails });
+    await releaseLock();
+    return res.status(500).json({ error: 'Missing staff email addresses', missingEmails });
   }
 
   const dateText = `${madrid.day}/${madrid.month}/${madrid.year}`;
-  const listHtml = birthdayPlayers.map((p) => `<li>${p.fullName}</li>`).join('');
+  const listHtml = birthdayPlayers.map((p) => `<li>${escapeHtml(p.fullName)}</li>`).join('');
   const listText = birthdayPlayers.map((p) => `- ${p.fullName}`).join('\n');
 
   const subject = `Cumpleaños hoy (${dateText})`;
@@ -194,43 +213,43 @@ export default async function handler(req: Req, res: Res) {
     <h2>Recordatorio de cumpleaños</h2>
     <p>Hoy (${dateText}) hay <strong>${birthdayPlayers.length}</strong> cumpleaños en el calendario:</p>
     <ul>${listHtml}</ul>
-    <p>Mensaje automático enviado a las 08:00 (hora Madrid).</p>
+    <p>Mensaje automático del calendario.</p>
   `;
-  const textContent = `Recordatorio de cumpleaños\n\nHoy (${dateText}) hay ${birthdayPlayers.length} cumpleaños en el calendario:\n${listText}\n\nMensaje automático enviado a las 08:00 (hora Madrid).`;
+  const textContent = `Recordatorio de cumpleaños\n\nHoy (${dateText}) hay ${birthdayPlayers.length} cumpleaños en el calendario:\n${listText}\n\nMensaje automático del calendario.`;
 
-  const emailResponse = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'api-key': brevoApiKey,
-    },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName },
-      to: to.map((email) => ({ email })),
-      subject,
-      htmlContent,
-      textContent,
-    }),
-  });
+  let emailResponse: Response;
+  try {
+    emailResponse = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': brevoApiKey,
+      },
+      body: JSON.stringify({
+        sender: { email: senderEmail, name: senderName },
+        to: to.map((email) => ({ email })),
+        subject,
+        htmlContent,
+        textContent,
+      }),
+    });
+  } catch (error) {
+    console.error('[notify-birthday-admin] delivery status unknown', error);
+    return res.status(502).json({ error: 'Birthday email delivery status unknown; check Brevo before retrying' });
+  }
 
   const emailBody = await emailResponse.text();
   if (!emailResponse.ok) {
     console.error('[notify-birthday-admin] brevo send error', { status: emailResponse.status });
-    await supabase
-      .from('birthday_email_notifications')
-      .update({
-        sent_at: new Date().toISOString(),
-        admins_count: to.length,
-        birthdays_count: birthdayPlayers.length,
-        status: 'send_error',
-        error_message: emailBody.slice(0, 1000),
-      })
-      .eq('notification_date', todayIso);
+    if (emailResponse.status >= 500) {
+      return res.status(502).json({ error: 'Birthday email delivery status unknown; check Brevo before retrying' });
+    }
+    await releaseLock();
 
     return res.status(emailResponse.status).json({ error: 'Brevo error', details: emailBody });
   }
 
-  await supabase
+  const { error: recordError } = await supabase
     .from('birthday_email_notifications')
     .update({
       sent_at: new Date().toISOString(),
@@ -244,6 +263,10 @@ export default async function handler(req: Req, res: Res) {
       },
     })
     .eq('notification_date', todayIso);
+  if (recordError) {
+    console.error('[notify-birthday-admin] failed recording sent email', { message: recordError.message });
+    return res.status(500).json({ error: 'Email sent but notification record could not be updated', details: recordError.message });
+  }
 
   console.log('[notify-birthday-admin] sent', {
     date: todayIso,
