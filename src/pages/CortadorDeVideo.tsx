@@ -330,6 +330,7 @@ function CortadorDeVideo() {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const lastKnownTimeRef = useRef<number>(0);
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
+  const cutEndedRef = useRef<boolean>(false);
 
   const categoriesRef = useRef(categories);
   useEffect(() => { categoriesRef.current = categories; }, [categories]);
@@ -765,7 +766,8 @@ function CortadorDeVideo() {
 
   const handlePreviewTimeUpdate = (cut: Cut) => (e: React.SyntheticEvent<HTMLVideoElement>) => {
     const target = e.currentTarget;
-    if (target.currentTime >= cut.end) {
+    if (target.currentTime >= cut.end && !cutEndedRef.current) {
+      cutEndedRef.current = true;
       target.pause();
       setPlayingCutId(null);
     }
@@ -776,6 +778,7 @@ function CortadorDeVideo() {
     activeCutRef.current = cut;
     setPlayingCutId(cut.id);
     setMainPreviewCutId(cut.id);
+    cutEndedRef.current = false;
     // fuerza el remontaje del elemento de vista previa aunque sea el mismo corte recién terminado
     setCutPlayToken((prev) => ({ ...prev, [cut.id]: (prev[cut.id] || 0) + 1 }));
     if (videoMode === 'file' && localVideoRef.current) {
