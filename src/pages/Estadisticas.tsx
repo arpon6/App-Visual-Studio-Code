@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../lib/AuthContext';
 import { parseFederationActa } from '../lib/parseFederationActa';
 import { extractActaPdfCards } from '../lib/extractActaPdfCards';
+import { findActaPlayerLine, normalizeActaName } from '../lib/actaPlayerMatching';
 import { useSharedState } from '../lib/useSharedState';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -224,11 +225,7 @@ function Estadisticas() {
       let minutosActas = 0;
 
       actas.forEach((acta) => {
-        const linea = acta.estadisticas_actas?.find((e) => {
-          const mismoDorsal = e.dorsal === player.dorsal;
-          const mismoNombre = e.nombre?.trim().toLowerCase() === player.nombre.trim().toLowerCase();
-          return mismoDorsal || mismoNombre;
-        });
+        const linea = findActaPlayerLine(acta.estadisticas_actas, player);
 
         if (linea) {
           pjActas += 1;
@@ -268,11 +265,7 @@ function Estadisticas() {
   // Stats de solo el último partido
   const statsUltimoPartido = useMemo(() => {
     return players.map((player) => {
-      const linea = ultimaActa?.estadisticas_actas?.find((e) => {
-        const mismoDorsal = e.dorsal === player.dorsal;
-        const mismoNombre = e.nombre?.trim().toLowerCase() === player.nombre.trim().toLowerCase();
-        return mismoDorsal || mismoNombre;
-      });
+      const linea = findActaPlayerLine(ultimaActa?.estadisticas_actas, player);
       return {
         ...player,
         titular: linea?.titular ?? false,
@@ -335,7 +328,6 @@ function Estadisticas() {
   };
 
   const editarActa = (acta: ActaPartido) => {
-    const lineasPorDorsal = new Map((acta.estadisticas_actas || []).map((linea) => [linea.dorsal, linea]));
     setEditingActaId(acta.id);
     setForm({
       fecha: acta.fecha,
@@ -343,7 +335,7 @@ function Estadisticas() {
       resultado: acta.resultado || '',
       competicion: acta.competicion || '',
       jugadores: players.map((player) => {
-        const linea = lineasPorDorsal.get(player.dorsal);
+        const linea = findActaPlayerLine(acta.estadisticas_actas, player);
         return {
           playerId: player.id,
           dorsal: player.dorsal,
@@ -402,14 +394,8 @@ function Estadisticas() {
           return;
         }
 
-        const normalizeName = (value: string) => value
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, ' ')
-          .trim();
         const existingActa = actas.find((acta) =>
-          acta.fecha === parsed.fecha && normalizeName(acta.rival) === normalizeName(parsed.rival));
+          acta.fecha === parsed.fecha && normalizeActaName(acta.rival) === normalizeActaName(parsed.rival));
         const jugadoresConMinutos = parsed.jugadores.filter((player) => player.minutos > 0).length;
 
         setEditingActaId(existingActa?.id ?? null);
@@ -420,8 +406,7 @@ function Estadisticas() {
           resultado: parsed.resultado,
           competicion: parsed.competicion,
           jugadores: parsed.jugadores.map(({ id, ...player }) => {
-            const existingLine = existingActa?.estadisticas_actas?.find((line) =>
-              line.dorsal === player.dorsal || normalizeName(line.nombre) === normalizeName(player.nombre));
+            const existingLine = findActaPlayerLine(existingActa?.estadisticas_actas, player);
             const currentPlayer = (existingActa && existingActa.id === editingActaId) || (!existingActa && !editingActaId)
               ? form.jugadores.find((current) => current.playerId === id)
               : undefined;

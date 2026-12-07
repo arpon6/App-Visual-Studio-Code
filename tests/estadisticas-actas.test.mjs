@@ -8,8 +8,19 @@ const server = await createServer({ server: { middlewareMode: true }, appType: '
 after(() => server.close());
 const { extractActaPdfCards } = await server.ssrLoadModule('/src/lib/extractActaPdfCards.ts');
 const { parseFederationActa } = await server.ssrLoadModule('/src/lib/parseFederationActa.ts');
+const { findActaPlayerLine } = await server.ssrLoadModule('/src/lib/actaPlayerMatching.ts');
 
 const roster = (names) => names.map((nombre, index) => ({ id: String(index), dorsal: index + 1, nombre }));
+
+test('identifica las líneas del acta por nombre, no por un dorsal coincidente', () => {
+  const lines = [
+    { dorsal: 10, nombre: 'Otro Jugador', minutos: 90 },
+    { dorsal: 7, nombre: 'Adrian Gonzalez Sarasa', minutos: 20 },
+  ];
+
+  assert.equal(findActaPlayerLine(lines, { dorsal: 10, nombre: 'Adrián González Sarasa' }), lines[1]);
+  assert.equal(findActaPlayerLine([lines[0]], { dorsal: 10, nombre: 'Adrián González Sarasa' }), undefined);
+});
 
 test('extrae las tarjetas del acta, incluida la roja por doble amarilla', async () => {
   const data = new Uint8Array(await readFile('J3 Oyonesa-Casalarreina.pdf'));
