@@ -8,7 +8,7 @@ const server = await createServer({ server: { middlewareMode: true }, appType: '
 after(() => server.close());
 const { extractActaPdfCards } = await server.ssrLoadModule('/src/lib/extractActaPdfCards.ts');
 const { parseFederationActa } = await server.ssrLoadModule('/src/lib/parseFederationActa.ts');
-const { findActaPlayerLine } = await server.ssrLoadModule('/src/lib/actaPlayerMatching.ts');
+const { findActaPlayerLine, isActaParticipation } = await server.ssrLoadModule('/src/lib/actaPlayerMatching.ts');
 
 const roster = (names) => names.map((nombre, index) => ({ id: String(index), dorsal: index + 1, nombre }));
 
@@ -20,6 +20,12 @@ test('identifica las líneas del acta por nombre, no por un dorsal coincidente',
 
   assert.equal(findActaPlayerLine(lines, { dorsal: 10, nombre: 'Adrián González Sarasa' }), lines[1]);
   assert.equal(findActaPlayerLine([lines[0]], { dorsal: 10, nombre: 'Adrián González Sarasa' }), undefined);
+});
+
+test('una tarjeta desde el banquillo no cuenta como partido jugado', () => {
+  assert.equal(isActaParticipation({ titular: false, minutos: 0 }), false);
+  assert.equal(isActaParticipation({ titular: false, minutos: 15 }), true);
+  assert.equal(isActaParticipation({ titular: true, minutos: 0 }), true);
 });
 
 test('extrae las tarjetas del acta, incluida la roja por doble amarilla', async () => {
@@ -63,6 +69,10 @@ test('extrae las tarjetas del acta, incluida la roja por doble amarilla', async 
   assert.equal(own.jugadores.reduce((sum, player) => sum + player.tarjetas, 0), 5);
   assert.equal(own.jugadores.reduce((sum, player) => sum + player.tarjetas_rojas, 0), 0);
   assert.equal(own.tarjetasSinIdentificar, 0);
+  const adrian = own.jugadores.find((player) => player.nombre === 'Adrian Gonzalez Sarasa');
+  assert.ok(adrian);
+  assert.equal(adrian.tarjetas, 1);
+  assert.equal(isActaParticipation(adrian), false);
 
   const directRed = cards.map((card) =>
     card.color === 'yellow' && Math.abs(card.y - 182.7) < 1 && card.x < 100

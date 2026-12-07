@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../lib/AuthContext';
 import { parseFederationActa } from '../lib/parseFederationActa';
 import { extractActaPdfCards } from '../lib/extractActaPdfCards';
-import { findActaPlayerLine, normalizeActaName } from '../lib/actaPlayerMatching';
+import { findActaPlayerLine, isActaParticipation, normalizeActaName } from '../lib/actaPlayerMatching';
 import { useSharedState } from '../lib/useSharedState';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -228,7 +228,7 @@ function Estadisticas() {
         const linea = findActaPlayerLine(acta.estadisticas_actas, player);
 
         if (linea) {
-          pjActas += 1;
+          if (isActaParticipation(linea)) pjActas += 1;
           if (linea.titular) ptActas += 1;
           golesActas += linea.goles || 0;
           asistenciasActas += linea.asistencias || 0;
