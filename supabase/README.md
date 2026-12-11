@@ -2,6 +2,47 @@
 
 Esta carpeta contiene los scripts necesarios para migrar datos del proyecto antiguo al nuevo.
 
+## Valoraciones nutricionales: despliegue seguro
+
+**La migración preparada aún debe aplicarse y probarse en el proyecto real.** No
+importes diciembre antes de hacerlo: la configuración antigua permite consultar las
+valoraciones directamente, aunque la pantalla filtre por jugador. El Excel de agosto
+y los datos iniciales de su esquema están bajo seguimiento de Git; revisa quién tiene
+acceso al repositorio y a su historial.
+
+Esta migración cambia el acceso de **toda la aplicación**: se entra con correo y
+contraseña de Supabase Auth, no con el usuario y la contraseña de `app_users`. Los
+cambios de rol quedan reservados a `SUPER_ADMIN`, y las contraseñas se gestionan
+en Supabase Auth. Coordina el despliegue y haz una copia de seguridad antes de empezar.
+Mientras no se aplique la migración de base de datos, el código nuevo no garantiza la
+privacidad. Prueba primero en un proyecto de ensayo.
+
+1. En Supabase Authentication, comprueba que cada perfil de `app_users` tiene una
+   cuenta Auth con el **mismo ID y correo**, que hay un `SUPER_ADMIN` y que cada
+   jugador tiene el `player_id` correcto en `app_users`. Si alguna cuenta no coincide,
+   detente y concilia los perfiles y sus referencias antes de continuar. El script
+   no crea cuentas ni modifica sus IDs. Establece contraseñas nuevas para evitar
+   reutilizar las que estaban guardadas en texto plano.
+2. Despliega este código y aplica `valoraciones-nutricionales-seguridad.sql` desde
+   el SQL Editor en una ventana coordinada. El script es transaccional y se detiene
+   si hay perfiles sin cuenta Auth coincidente o no existe un `SUPER_ADMIN`. La
+   aplicación anterior dejará de iniciar sesión tras aplicar las nuevas políticas.
+   No vuelvas a ejecutar una versión antigua del esquema que habilite políticas abiertas.
+3. Entra con una cuenta de personal. En «Valoraciones nutricionales», abre
+   «Vincular valoraciones pendientes» y selecciona expresamente el jugador correcto
+   para cada valoración de agosto. Las filas sin vincular solo las ve el personal;
+   los dorsales no se usan como prueba de identidad.
+4. Antes de importar diciembre, prueba sin sesión, con dos jugadores y con personal,
+   tanto en la aplicación como mediante consultas directas a la API: cada jugador
+   debe leer solo sus filas y no poder escribir, cambiar roles ni consultar contraseñas;
+   el personal debe poder leer las valoraciones. Revisa también que el resto de la
+   aplicación funciona con las cuentas migradas.
+5. En «Importar mes», selecciona diciembre de 2026 y pega la tabla completa del
+   Excel con su cabecera. Confirma la identidad de cada fila o déjala sin vincular.
+   Las filas sin vincular no serán visibles para los jugadores hasta que se revisen.
+   Comprueba que la tabla muestra agosto y diciembre y que las celdas sin dato se
+   presentan como «—». Volver a importar un mismo mes y dorsal sustituye sus datos.
+
 ## Estadísticas de partidos
 
 Para activar las asistencias y tarjetas rojas, ejecuta `estadisticas-asistencias-rojas.sql`

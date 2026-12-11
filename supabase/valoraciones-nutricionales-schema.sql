@@ -4,10 +4,8 @@
 -- Una fila por jugador y periodo (mes). Permite acumular varios meses y
 -- mostrarlos a la vez en la página "Valoraciones nutricionales".
 --
--- Igual que el resto de tablas de la app: no se usa Supabase Auth (login
--- propio en app_users), así que las políticas RLS son abiertas (using true)
--- y el control de acceso (entrenador/preparador ven todo, jugador solo su
--- fila) se hace en el frontend.
+-- Este esquema no concede acceso a los clientes. Para proteger el acceso,
+-- aplica la migración de seguridad y sigue las instrucciones de README.md.
 --
 -- EJECUTAR EN: Supabase Dashboard -> SQL Editor
 -- ============================================================================
@@ -45,11 +43,6 @@ drop policy if exists "valoraciones_nutricionales_select" on valoraciones_nutric
 drop policy if exists "valoraciones_nutricionales_insert" on valoraciones_nutricionales;
 drop policy if exists "valoraciones_nutricionales_update" on valoraciones_nutricionales;
 drop policy if exists "valoraciones_nutricionales_delete" on valoraciones_nutricionales;
-
-create policy "valoraciones_nutricionales_select" on valoraciones_nutricionales for select using (true);
-create policy "valoraciones_nutricionales_insert" on valoraciones_nutricionales for insert with check (true);
-create policy "valoraciones_nutricionales_update" on valoraciones_nutricionales for update using (true) with check (true);
-create policy "valoraciones_nutricionales_delete" on valoraciones_nutricionales for delete using (true);
 
 do $$
 begin

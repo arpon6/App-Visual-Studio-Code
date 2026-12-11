@@ -3,14 +3,25 @@ import { useAuth } from '../lib/AuthContext';
 
 function Login() {
   const { signIn } = useAuth();
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const success = await signIn(username, password);
-    if (!success) setError(true);
+    if (submitting) return;
+    setError(false);
+    setSubmitting(true);
+    try {
+      const success = await signIn(email, password);
+      if (!success) setError(true);
+    } catch (signInError) {
+      console.error('Error al iniciar sesión:', signInError);
+      setError(true);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -26,21 +37,26 @@ function Login() {
       
       <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '300px' }}>
         <input 
-          placeholder="Usuario" 
-          value={username} 
-          onChange={e => setUsername(e.target.value)}
+          type="email"
+          placeholder="Correo electrónico"
+          autoComplete="username"
+          required
+          value={email}
+          onChange={e => setEmail(e.target.value)}
           style={{ padding: '12px', borderRadius: '8px', border: '1px solid #333', background: '#1c1f26', color: '#fff' }}
         />
         <input 
           type="password"
           placeholder="Contraseña" 
+          autoComplete="current-password"
+          required
           value={password} 
           onChange={e => setPassword(e.target.value)}
           style={{ padding: '12px', borderRadius: '8px', border: '1px solid #333', background: '#1c1f26', color: '#fff' }}
         />
-        {error && <p style={{ color: '#f44242', fontSize: '0.8rem', textAlign: 'center' }}>Credenciales incorrectas</p>}
-        <button type="submit" className="primary-button" style={{ padding: '12px' }}>
-          Entrar
+        {error && <p style={{ color: '#f44242', fontSize: '0.8rem', textAlign: 'center' }}>No se pudo iniciar sesión. Comprueba tus credenciales y contacta con el administrador si el problema continúa.</p>}
+        <button type="submit" className="primary-button" disabled={submitting} style={{ padding: '12px' }}>
+          {submitting ? 'Entrando...' : 'Entrar'}
         </button>
       </form>
     </div>
