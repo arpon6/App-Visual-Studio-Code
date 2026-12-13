@@ -57,7 +57,7 @@ test('entrenador ve agosto seguido de diciembre por jugador, incluso si falta un
   assert.doesNotMatch(html, /Jugador C|Enero 2027/);
 });
 
-test('jugador conserva su tabla y no ve las valoraciones de otros dorsales', () => {
+test('jugador ve sus dos valoraciones en orden y no las de otros dorsales', () => {
   const html = renderPage('jugador', [
     { periodo: '2026-08', periodo_label: 'Agosto 2026', dorsal: 3, jugador: 'Jugador A', peso: 70 },
     { periodo: '2026-12', periodo_label: 'Diciembre 2026', dorsal: 3, jugador: 'Jugador A', peso: 72 },
@@ -65,6 +65,20 @@ test('jugador conserva su tabla y no ve las valoraciones de otros dorsales', () 
   ]);
   assert.match(html, /Jugador A/);
   assert.doesNotMatch(html, /Jugador B/);
-  assert.equal((html.split('<tbody>')[1].match(/<tr/g) || []).length, 1);
-  assert.match(html, /Agosto 2026.*Diciembre 2026/);
+  const rows = [...html.split('<tbody>')[1].matchAll(/<tr[^>]*>.*?<\/tr>/g)].map((match) => match[0]);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /Agosto 2026.*>70<\/td>/);
+  assert.match(rows[1], /Diciembre 2026.*>72<\/td>/);
+});
+
+test('jugador ve la fila de diciembre vacía si todavía no hay valoración', () => {
+  const html = renderPage('jugador', [
+    { periodo: '2026-08', periodo_label: 'Agosto 2026', dorsal: 3, jugador: 'Jugador A', peso: 70 },
+    { periodo: '2026-12', periodo_label: 'Diciembre 2026', dorsal: 5, jugador: 'Jugador B', peso: 75 },
+  ]);
+  const rows = [...html.split('<tbody>')[1].matchAll(/<tr[^>]*>.*?<\/tr>/g)].map((match) => match[0]);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /Agosto 2026.*>70<\/td>/);
+  assert.match(rows[1], /Diciembre 2026.*>—<\/td>/);
+  assert.doesNotMatch(html, /Jugador B|>75<\/td>/);
 });

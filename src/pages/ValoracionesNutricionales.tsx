@@ -153,7 +153,7 @@ export default function ValoracionesNutricionales() {
   const { user } = useAuth();
   const jugadores = usePlantilla();
   const isStaff = Boolean(user?.role && STAFF_ROLES.includes(user.role));
-  const isCoach = user?.role === 'entrenador';
+  const showComparison = user?.role === 'entrenador' || user?.role === 'jugador';
 
   const [rows, setRows] = useState<ValoracionRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -208,13 +208,13 @@ export default function ValoracionesNutricionales() {
   const jugadoresList = useMemo(() => {
     const map = new Map<number, string>();
     visibleRows.forEach((row) => {
-      if (isCoach && !COMPARISON_PERIODS.some(([periodo]) => periodo === row.periodo)) return;
+      if (showComparison && !COMPARISON_PERIODS.some(([periodo]) => periodo === row.periodo)) return;
       map.set(row.dorsal, row.jugador);
     });
     return Array.from(map.entries())
       .map(([dorsal, jugador]) => ({ dorsal, jugador }))
       .sort((a, b) => a.dorsal - b.dorsal);
-  }, [visibleRows, isCoach]);
+  }, [visibleRows, showComparison]);
 
   const cellByPeriodoAndDorsal = useMemo(() => {
     const map = new Map<string, ValoracionRow>();
@@ -321,12 +321,12 @@ export default function ValoracionesNutricionales() {
       <div className="card vn-table-card">
         {loading && <p className="vn-status">Cargando valoraciones...</p>}
         {!loading && error && <p className="vn-status vn-status-error">{error}</p>}
-        {!loading && !error && (periodos.length === 0 || (isCoach && jugadoresList.length === 0)) && (
+        {!loading && !error && (periodos.length === 0 || (showComparison && jugadoresList.length === 0)) && (
           <p className="vn-status">Todavía no hay valoraciones nutricionales registradas.</p>
         )}
-        {!loading && !error && periodos.length > 0 && (!isCoach || jugadoresList.length > 0) && (
+        {!loading && !error && periodos.length > 0 && (!showComparison || jugadoresList.length > 0) && (
           <div className="vn-table-wrapper">
-            {isCoach ? (
+            {showComparison ? (
               <table className="vn-table">
                 <thead>
                   <tr>
