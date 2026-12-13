@@ -146,3 +146,7 @@
 .vn-table th.vn-col-fixed {
   z-index: 3;
 }
+
+.vn-player-first-row > * {
+  border-top: 2px solid var(--border-strong);
+}

@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../lib/AuthContext';
 import { usePlantilla } from '../lib/usePlantilla';
 import './ValoracionesNutricionales.css';
 
 const STAFF_ROLES = ['entrenador', 'preparador_fisico', 'directivo', 'SUPER_ADMIN'];
+const COMPARISON_PERIODS = [
+  ['2026-08', 'Agosto 2026'],
+  ['2026-12', 'Diciembre 2026'],
+] as const;
 
 interface ValoracionRow {
   id: number;
@@ -149,6 +153,7 @@ export default function ValoracionesNutricionales() {
   const { user } = useAuth();
   const jugadores = usePlantilla();
   const isStaff = Boolean(user?.role && STAFF_ROLES.includes(user.role));
+  const isCoach = user?.role === 'entrenador';
 
   const [rows, setRows] = useState<ValoracionRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -203,12 +208,13 @@ export default function ValoracionesNutricionales() {
   const jugadoresList = useMemo(() => {
     const map = new Map<number, string>();
     visibleRows.forEach((row) => {
+      if (isCoach && !COMPARISON_PERIODS.some(([periodo]) => periodo === row.periodo)) return;
       map.set(row.dorsal, row.jugador);
     });
     return Array.from(map.entries())
       .map(([dorsal, jugador]) => ({ dorsal, jugador }))
       .sort((a, b) => a.dorsal - b.dorsal);
-  }, [visibleRows]);
+  }, [visibleRows, isCoach]);
 
   const cellByPeriodoAndDorsal = useMemo(() => {
     const map = new Map<string, ValoracionRow>();
@@ -315,12 +321,46 @@ export default function ValoracionesNutricionales() {
       <div className="card vn-table-card">
         {loading && <p className="vn-status">Cargando valoraciones...</p>}
         {!loading && error && <p className="vn-status vn-status-error">{error}</p>}
-        {!loading && !error && periodos.length === 0 && (
+        {!loading && !error && (periodos.length === 0 || (isCoach && jugadoresList.length === 0)) && (
           <p className="vn-status">Todavía no hay valoraciones nutricionales registradas.</p>
         )}
-        {!loading && !error && periodos.length > 0 && (
+        {!loading && !error && periodos.length > 0 && (!isCoach || jugadoresList.length > 0) && (
           <div className="vn-table-wrapper">
-            <table className="vn-table">
+            {isCoach ? (
+              <table className="vn-table">
+                <thead>
+                  <tr>
+                    <th className="vn-col-fixed">Jugador</th>
+                    <th>Dorsal</th>
+                    <th>Periodo</th>
+                    {METRICS.map((metric) => <th key={metric.key}>{metric.label}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {jugadoresList.map(({ dorsal, jugador }) => (
+                    <Fragment key={dorsal}>
+                      {COMPARISON_PERIODS.map(([periodo, label], index) => {
+                        const row = cellByPeriodoAndDorsal.get(`${periodo}__${dorsal}`);
+                        return (
+                          <tr key={periodo} className={index === 0 ? 'vn-player-first-row' : undefined}>
+                            {index === 0 && (
+                              <>
+                                <td className="vn-col-fixed" rowSpan={2}>{jugador}</td>
+                                <td rowSpan={2}>{dorsal}</td>
+                              </>
+                            )}
+                            <th scope="row">{label}</th>
+                            {METRICS.map((metric) => (
+                              <td key={metric.key}>{row ? formatValue(row[metric.key] as number | null) : '—'}</td>
+                            ))}
+                          </tr>
+                        );
+                      })}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            ) : <table className="vn-table">
               <thead>
                 <tr>
                   <th className="vn-col-fixed" rowSpan={2}>Jugador</th>
@@ -355,7 +395,7 @@ export default function ValoracionesNutricionales() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table>}
           </div>
         )}
       </div>
