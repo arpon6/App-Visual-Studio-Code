@@ -239,8 +239,31 @@ function monthStart(iso: string) { const [y, m] = iso.split('-'); return `${y}-$
 function addWeeks(iso: string, n: number) { return addDays(iso, n * 7); }
 function addMonths(iso: string, n: number) { const d = parseLocalDate(iso); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function monthWeekStarts(monthFrom: string, monthTo: string) { const weeks: string[] = []; let current = weekStart(monthFrom); while (current <= monthTo) { weeks.push(current); current = addWeeks(current, 1); } return weeks; }
-function calendarEventDate(event: CalendarEvent) { const parts = event.date.split('/').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) return null; const [day, month, year] = parts; const [hour = 23, minute = 59] = String(event.time || '23:59').split(':').map(Number); const date = new Date(year, month - 1, day, hour, minute); return Number.isNaN(date.getTime()) ? null : date; }
-function calendarEventDayStart(event: CalendarEvent) { const date = calendarEventDate(event); return date ? new Date(date.getFullYear(), date.getMonth(), date.getDate()) : null; }
+function matchTimeIsKnown(event: CalendarEvent) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(event.time || '').trim());
+  if (!match) return false;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+}
+function calendarEventDate(event: CalendarEvent) {
+  const parts = event.date.split('/').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  const [day, month, year] = parts;
+  if (!matchTimeIsKnown(event)) return null;
+  const timeParts = String(event.time).trim().split(':').map(Number);
+  const hour = timeParts[0];
+  const minute = timeParts[1];
+  const date = new Date(year, month - 1, day, hour, minute);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+function calendarEventDayStart(event: CalendarEvent) {
+  const parts = event.date.split('/').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  const [day, month, year] = parts;
+  const date = new Date(year, month - 1, day);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 function addDays(iso: string, n: number) {
   const d = parseLocalDate(iso);
@@ -687,18 +710,17 @@ function WellnessJugador({ playerId }: { playerId: string }) {
       .sort((a, b) => (a.date?.getTime() || 0) - (b.date?.getTime() || 0))[0]?.date || null;
   }, [calEvents, today]);
 
-  const currentTrainingStart = todayEvents.find(event => event.type === 'entrenamiento')
-    ? calendarEventDate(todayEvents.find(event => event.type === 'entrenamiento') as CalendarEvent)
-    : null;
-  const currentMatchStart = todayEvents.find(event => event.type === 'partido')
-    ? calendarEventDate(todayEvents.find(event => event.type === 'partido') as CalendarEvent)
-    : null;
+  const todayTrainingEvent = todayEvents.find(event => event.type === 'entrenamiento');
+  const todayMatchEvent = todayEvents.find(event => event.type === 'partido');
+  const currentTrainingStart = todayTrainingEvent ? calendarEventDate(todayTrainingEvent) : null;
+  const currentMatchStart = todayMatchEvent ? calendarEventDate(todayMatchEvent) : null;
+  const matchTimeKnown = todayMatchEvent ? matchTimeIsKnown(todayMatchEvent) : false;
   const matchDayEnd = new Date(`${today}T23:59:59.999`);
   const preOpen = Boolean(currentTrainingStart && now < currentTrainingStart);
   const postOpen = !nextActivityStart || now < nextActivityStart;
   const selectedTestOpen = testType === 'pre_entrenamiento' ? preOpen : postOpen;
-  const matchPreOpen = Boolean(currentMatchStart && now < currentMatchStart);
-  const matchPostOpen = Boolean(currentMatchStart && now >= currentMatchStart && now <= matchDayEnd);
+  const matchPreOpen = Boolean(matchTimeKnown && currentMatchStart && now < currentMatchStart);
+  const matchPostOpen = Boolean(matchTimeKnown && currentMatchStart && now >= currentMatchStart && now <= matchDayEnd);
 
   useEffect(() => {
     void syncAllLocalWellnessToSupabase();
