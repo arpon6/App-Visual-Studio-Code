@@ -1,4 +1,4 @@
-import { parseCsv, trimGrid } from './champions-sheet';
+import { parseCsv, trimGrid } from '../server/sheet-csv.js';
 
 type Req = {
   method?: string;

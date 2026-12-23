@@ -12,6 +12,26 @@ interface SheetResponse {
   error?: string;
 }
 
+export async function fetchRegistroPesos(): Promise<string[][]> {
+  const response = await fetch('/api/registro-pesos', { cache: 'no-store' });
+  if (!response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
+    throw new Error(`No se pudo cargar el registro de pesos: respuesta inesperada del servidor (HTTP ${response.status}).`);
+  }
+
+  let payload: SheetResponse;
+  try {
+    payload = await response.json() as SheetResponse;
+  } catch {
+    throw new Error(`No se pudo leer la respuesta del registro de pesos (HTTP ${response.status}).`);
+  }
+
+  if (!response.ok || !payload?.ok || !Array.isArray(payload.rows) ||
+      !payload.rows.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === 'string'))) {
+    throw new Error(payload?.error || `No se pudo leer el registro de pesos (HTTP ${response.status}).`);
+  }
+  return payload.rows;
+}
+
 export default function RegistroDePesos() {
   const { user } = useAuth();
   const jugadores = usePlantilla();
@@ -24,17 +44,13 @@ export default function RegistroDePesos() {
 
     const sync = async () => {
       try {
-        const response = await fetch('/api/registro-pesos', { cache: 'no-store' });
-        const payload = await response.json() as SheetResponse;
-        if (!response.ok || !payload.ok || !Array.isArray(payload.rows) ||
-            !payload.rows.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === 'string'))) {
-          throw new Error(payload.error || 'No se pudo leer el registro de pesos.');
-        }
+        const sheetRows = await fetchRegistroPesos();
         if (!active) return;
-        setRows(payload.rows);
+        setRows(sheetRows);
         setError('');
       } catch (err) {
         if (!active) return;
+        console.error('Error al cargar el registro de pesos:', err);
         setRows([]);
         setError(err instanceof Error ? err.message : 'No se pudo leer el registro de pesos.');
       } finally {

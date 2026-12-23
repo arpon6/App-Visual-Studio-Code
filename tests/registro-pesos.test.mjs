@@ -21,6 +21,7 @@ let currentUser;
 let players;
 let stateValues;
 let stateIndex;
+let fetchResponse;
 const hooks = {
   useEffect: () => {},
   useMemo: (callback) => callback(),
@@ -34,7 +35,7 @@ const page = await loadModule('src/pages/RegistroDePesos.tsx', (name) => {
   if (name === '../lib/usePlantilla') return { usePlantilla: () => players };
   if (name.endsWith('.css')) return {};
   throw new Error(`Dependencia inesperada: ${name}`);
-});
+}, { fetch: async () => fetchResponse });
 
 function renderPage(role, rows, dorsal = 3) {
   currentUser = { role, player_id: 'p1' };
@@ -80,9 +81,9 @@ test('un dorsal ausente o duplicado no muestra filas de otros jugadores', () => 
 });
 
 test('la API conserva celdas CSV entrecomilladas y no cachea los datos', async () => {
-  const csvHelpers = await loadModule('api/champions-sheet.ts', () => { throw new Error('Dependencia inesperada'); });
+  const csvHelpers = await import('../server/sheet-csv.js');
   const api = await loadModule('api/registro-pesos.ts', (name) => {
-    if (name === './champions-sheet') return csvHelpers;
+    if (name === '../server/sheet-csv.js') return csvHelpers;
     throw new Error(`Dependencia inesperada: ${name}`);
   }, {
     fetch: async () => ({ ok: true, text: async () => 'Dorsal,Jugador,Peso\r\n3,"Apellido, Nombre","70,5"\r\n' }),
@@ -100,5 +101,50 @@ test('la API conserva celdas CSV entrecomilladas y no cachea los datos', async (
   assert.equal(JSON.stringify(payload.rows), JSON.stringify([
     ['Dorsal', 'Jugador', 'Peso'],
     ['3', 'Apellido, Nombre', '70,5'],
+  ]));
+});
+
+test('una respuesta de error no JSON muestra el estado HTTP en lugar del error de Safari', async () => {
+  fetchResponse = {
+    ok: false,
+    status: 500,
+    headers: { get: () => 'text/plain; charset=utf-8' },
+    json: () => { throw new Error('The string did not match the expected pattern'); },
+  };
+  await assert.rejects(page.fetchRegistroPesos(), /respuesta inesperada del servidor \(HTTP 500\)/);
+});
+
+test('la carga acepta datos válidos y avisa si el JSON está mal formado', async () => {
+  fetchResponse = {
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json; charset=utf-8' },
+    json: async () => ({ ok: true, rows: sampleRows }),
+  };
+  assert.equal(await page.fetchRegistroPesos(), sampleRows);
+  fetchResponse.json = async () => { throw new SyntaxError('JSON inválido'); };
+  await assert.rejects(page.fetchRegistroPesos(), /No se pudo leer la respuesta/);
+});
+
+test('la API de Champions sigue usando el lector CSV compartido', async () => {
+  const csvHelpers = await import('../server/sheet-csv.js');
+  const api = await loadModule('api/champions-sheet.ts', (name) => {
+    if (name === '../server/sheet-csv.js') return csvHelpers;
+    throw new Error(`Dependencia inesperada: ${name}`);
+  }, {
+    process: { env: {} },
+    fetch: async () => ({ ok: true, text: async () => 'Dorsal,Jugador\r\n3,"Apellido, Nombre"\r\n' }),
+  });
+  let payload;
+  await api.default({ method: 'GET' }, {
+    setHeader: () => {},
+    status: (code) => {
+      assert.equal(code, 200);
+      return { json: (body) => { payload = body; } };
+    },
+  });
+  assert.equal(JSON.stringify(payload.rows), JSON.stringify([
+    ['Dorsal', 'Jugador'],
+    ['3', 'Apellido, Nombre'],
   ]));
 });
