@@ -23,6 +23,7 @@ import Wellness from '../pages/Wellness';
 import RegistroDeEventos from '../pages/RegistroDeEventos';
 import Champions from '../pages/Champions';
 import ValoracionesNutricionales from '../pages/ValoracionesNutricionales';
+import RegistroDePesos from '../pages/RegistroDePesos';
 
 type AppPageDefinition = {
   key: string;
@@ -50,6 +51,7 @@ export const APP_PAGES = [
   { key: 'Wellness', component: Wellness, visibleTo: SHARED_ROLES },
   { key: 'Champions', component: Champions, visibleTo: SHARED_ROLES },
   { key: 'Valoraciones nutricionales', component: ValoracionesNutricionales, visibleTo: SHARED_ROLES },
+  { key: 'Registro de pesos', component: RegistroDePesos, visibleTo: SHARED_ROLES },
   { key: 'Estadísticas', component: Estadisticas, visibleTo: SHARED_ROLES },
   { key: 'Resultados y Clasif.', component: ResultadosYClasif, visibleTo: SHARED_ROLES },
   { key: 'Repositorio ABP', component: RepositorioABP, visibleTo: SHARED_ROLES },

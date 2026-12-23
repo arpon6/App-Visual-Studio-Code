@@ -14,7 +14,7 @@ const DEFAULT_SHEET_GID = '0';
 const MAX_ROWS = 400;
 const MAX_COLS = 300;
 
-function parseCsv(raw: string): string[][] {
+export function parseCsv(raw: string): string[][] {
   const rows: string[][] = [];
   let currentRow: string[] = [];
   let currentCell = '';
@@ -64,7 +64,7 @@ function buildSheetCsvUrl(sheetId: string, gid: string): string {
   return `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;
 }
 
-function trimGrid(rows: string[][]): string[][] {
+export function trimGrid(rows: string[][]): string[][] {
   // Drop fully-empty trailing rows/columns so the grid returned to the client is compact.
   let lastRow = -1;
   let lastCol = -1;
