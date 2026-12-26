@@ -10,6 +10,18 @@ rojas no se pueden deducir de la columna anterior: vuelve a cargar cada PDF y gu
 partido para extraerlas. Las asistencias se introducen manualmente al crear o editar cada
 partido y se conservan al volver a importar su PDF.
 
+## Editor de tareas
+
+Las tareas se guardan en `shared_state` con el prefijo `task_editor_v1:` y se comparten
+entre dispositivos. La lista se actualiza manualmente; si otra persona guarda la misma
+tarea, hay que actualizarla y volver a abrirla antes de guardar. Al eliminarla se
+sustituye su contenido por una marca de eliminación.
+
+La página se oculta a los jugadores, pero las políticas actuales de `shared_state`
+permiten el acceso anónimo: **los proyectos no están protegidos por rol en la base de
+datos**. No guardes información confidencial hasta disponer de autenticación y políticas
+RLS adecuadas. La exportación MP4 requiere soporte nativo del navegador.
+
 ## Avisos de cumpleaños
 
 El calendario genera los cumpleaños a partir de `plantilla.birth_date`; no es necesario

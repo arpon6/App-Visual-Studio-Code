@@ -129,6 +129,7 @@ function AppShell() {
           </button>
         )}
         {APP_PAGES.map((page) => {
+          if (page.key === 'Editor de tareas' && !visibleSections.includes(page.key)) return null;
           const PageComponent = page.component as ComponentType<{ quickAccessSections?: PageKey[] }>;
 
           return (

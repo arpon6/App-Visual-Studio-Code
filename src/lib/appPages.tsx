@@ -6,6 +6,7 @@ import Calendario from '../pages/Calendario';
 import PeriodoAdaptativo from '../pages/PeriodoAdaptativo';
 import SecuenciacionDeContenidos from '../pages/SecuenciacionDeContenidos';
 import GeneradorDeSesiones from '../pages/GeneradorDeSesiones';
+import EditorDeTareas from '../pages/EditorDeTareas';
 import PlanDePartido from '../pages/PlanDePartido';
 import AnalisisDelRival from '../pages/AnalisisDelRival';
 import AnalisisDePartido from '../pages/AnalisisDePartido';
@@ -44,6 +45,7 @@ export const APP_PAGES = [
   { key: 'Periodo Adaptativo', component: PeriodoAdaptativo, visibleTo: [], showOnHome: false },
   { key: 'Secuenciación de contenidos', component: SecuenciacionDeContenidos, visibleTo: STAFF_ROLES },
   { key: 'Generador de sesiones', component: GeneradorDeSesiones, visibleTo: STAFF_ROLES },
+  { key: 'Editor de tareas', component: EditorDeTareas, visibleTo: STAFF_ROLES },
   { key: 'Plan de Partido', component: PlanDePartido, visibleTo: STAFF_ROLES },
   { key: 'Análisis del rival', component: AnalisisDelRival, visibleTo: RIVAL_ANALYSIS_ROLES },
   { key: 'Desarrollo grupal', component: AnalisisDePartido, visibleTo: SHARED_ROLES },
