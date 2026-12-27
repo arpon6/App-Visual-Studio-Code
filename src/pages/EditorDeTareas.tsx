@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useReducer, useRef, useState, type PointerEvent } from 'react';
 import { supabase } from '../lib/supabaseClient';
-import { drawScene, fields, HEIGHT, interpolateScenes, newId, newProject, teams, WIDTH, type EditorElement, type ElementKind, type FieldKind, type Scene, type TaskProject } from '../lib/taskEditor';
+import { drawScene, duplicateElement, editProject, fields, HEIGHT, interpolateScenes, newId, newProject, teams, undoProject, WIDTH, type EditorElement, type ElementKind, type FieldKind, type ProjectHistory, type Scene, type TaskProject } from '../lib/taskEditor';
 import './EditorDeTareas.css';
 
 const PREFIX = 'task_editor_v1:';
@@ -12,9 +12,19 @@ const materials: { value: ElementKind; label: string }[] = [
 ];
 const drawings: { value: ElementKind; label: string }[] = [
   ...fields.filter((field) => ['cuadrado', 'rectangulo', 'triangulo', 'circulo', 'pentagono', 'hexagono', 'octogono'].includes(field.value)).map((field) => ({ value: field.value as ElementKind, label: field.label })),
-  { value: 'linea', label: 'Línea recta' }, { value: 'curva', label: 'Línea curva' }, { value: 'texto', label: 'Texto' },
+  { value: 'linea', label: 'Línea recta' }, { value: 'curva', label: 'Línea curva' }, { value: 'flecha', label: 'Flecha' }, { value: 'texto', label: 'Texto' },
 ];
 type SavedProject = { project: TaskProject; updatedAt: string };
+type HistoryAction =
+  | { type: 'edit'; update: (project: TaskProject) => TaskProject; record: boolean }
+  | { type: 'undo' }
+  | { type: 'reset'; project: TaskProject };
+
+function historyReducer(state: ProjectHistory, action: HistoryAction): ProjectHistory {
+  if (action.type === 'reset') return { current: action.project, past: [] };
+  if (action.type === 'undo') return undoProject(state);
+  return editProject(state, action.update, action.record);
+}
 
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -30,7 +40,8 @@ function filename(name: string) {
 }
 
 function EditorDeTareas() {
-  const [project, setProject] = useState<TaskProject>(newProject);
+  const [history, dispatch] = useReducer(historyReducer, undefined, () => ({ current: newProject(), past: [] }));
+  const project = history.current;
   const [sceneIndex, setSceneIndex] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedProject[]>([]);
@@ -46,7 +57,7 @@ function EditorDeTareas() {
   const [drawing, setDrawing] = useState<ElementKind>('linea');
   const [color, setColor] = useState('#f6d629');
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const dragRef = useRef<{ id: string; dx: number; dy: number } | null>(null);
+  const dragRef = useRef<{ id: string; dx: number; dy: number; x: number; y: number; moved: boolean } | null>(null);
   const scene = project.scenes[sceneIndex];
   const selected = scene.elements.find((item) => item.id === selectedId);
 
@@ -69,12 +80,28 @@ function EditorDeTareas() {
     if (ctx) drawScene(ctx, scene, selectedId);
   }, [scene, selectedId, busy]);
 
-  function updateScene(update: (value: Scene) => Scene) {
-    setProject((current) => ({ ...current, scenes: current.scenes.map((item, index) => index === sceneIndex ? update(item) : item) }));
+  function setProject(update: TaskProject | ((current: TaskProject) => TaskProject), record = true) {
+    dispatch({ type: 'edit', update: typeof update === 'function' ? update : () => update, record });
   }
 
-  function updateElement(id: string, patch: Partial<EditorElement>) {
-    updateScene((current) => ({ ...current, elements: current.elements.map((item) => item.id === id ? { ...item, ...patch } : item) }));
+  function resetProject(value: TaskProject) {
+    dispatch({ type: 'reset', project: value });
+  }
+
+  function undo() {
+    const previous = history.past[history.past.length - 1];
+    if (!previous) return;
+    dispatch({ type: 'undo' });
+    setSceneIndex(Math.min(sceneIndex, previous.scenes.length - 1));
+    setSelectedId(null);
+  }
+
+  function updateScene(update: (value: Scene) => Scene, record = true) {
+    setProject((current) => ({ ...current, scenes: current.scenes.map((item, index) => index === sceneIndex ? update(item) : item) }), record);
+  }
+
+  function updateElement(id: string, patch: Partial<EditorElement>, record = true) {
+    updateScene((current) => ({ ...current, elements: current.elements.map((item) => item.id === id ? { ...item, ...patch } : item) }), record);
   }
 
   function addElement(kind: ElementKind) {
@@ -100,12 +127,12 @@ function EditorDeTareas() {
     if (busy) return;
     const point = canvasPoint(event);
     const hit = [...scene.elements].reverse().find((item) => {
-      const radius = (['linea', 'curva', 'rectangulo', 'triangulo', 'pentagono', 'hexagono', 'octogono', 'texto', 'porteria'].includes(item.kind) ? 75 : 40) * item.size;
+      const radius = (['linea', 'curva', 'flecha', 'rectangulo', 'triangulo', 'pentagono', 'hexagono', 'octogono', 'texto', 'porteria'].includes(item.kind) ? 75 : 40) * item.size;
       return Math.abs(item.x - point.x) <= radius && Math.abs(item.y - point.y) <= radius;
     });
     setSelectedId(hit?.id || null);
     if (hit) {
-      dragRef.current = { id: hit.id, dx: hit.x - point.x, dy: hit.y - point.y };
+      dragRef.current = { id: hit.id, dx: hit.x - point.x, dy: hit.y - point.y, x: hit.x, y: hit.y, moved: false };
       event.currentTarget.setPointerCapture(event.pointerId);
     }
   }
@@ -113,7 +140,12 @@ function EditorDeTareas() {
   function pointerMove(event: PointerEvent<HTMLCanvasElement>) {
     if (!dragRef.current || busy) return;
     const point = canvasPoint(event);
-    updateElement(dragRef.current.id, { x: Math.max(0, Math.min(WIDTH, point.x + dragRef.current.dx)), y: Math.max(0, Math.min(HEIGHT, point.y + dragRef.current.dy)) });
+    const drag = dragRef.current;
+    const x = Math.max(0, Math.min(WIDTH, point.x + drag.dx));
+    const y = Math.max(0, Math.min(HEIGHT, point.y + drag.dy));
+    if (x === drag.x && y === drag.y) return;
+    updateElement(drag.id, { x, y }, !drag.moved);
+    drag.x = x; drag.y = y; drag.moved = true;
   }
 
   async function saveProject() {
@@ -148,7 +180,7 @@ function EditorDeTareas() {
     if (!id) return;
     const item = saved.find((entry) => entry.project.id === id);
     if (!item || !window.confirm('Se sustituirá la tarea abierta. ¿Continuar?')) return;
-    setProject(item.project); setSavedVersion(item.updatedAt); setSceneIndex(0); setSelectedId(null); setMessage('');
+    resetProject(item.project); setSavedVersion(item.updatedAt); setSceneIndex(0); setSelectedId(null); setMessage('');
   }
 
   async function removeProject() {
@@ -159,7 +191,7 @@ function EditorDeTareas() {
     else if (!data?.length) setMessage('La tarea ha cambiado o ya no existe. Actualiza la lista antes de eliminarla.');
     else {
       setSaved((items) => items.filter((item) => item.project.id !== project.id));
-      setProject(newProject()); setSavedVersion(null); setSceneIndex(0); setSelectedId(null); setMessage('Tarea eliminada.');
+      resetProject(newProject()); setSavedVersion(null); setSceneIndex(0); setSelectedId(null); setMessage('Tarea eliminada.');
     }
     setBusy(false);
   }
@@ -265,7 +297,7 @@ function EditorDeTareas() {
         <label>Nombre de la tarea<input value={project.name} disabled={busy} onChange={(event) => setProject({ ...project, name: event.target.value })} placeholder="Nombre de la tarea" /></label>
         <label>Abrir tarea compartida<select value="" disabled={busy || loading} onChange={(event) => openProject(event.target.value)}><option value="">{loading ? 'Cargando…' : 'Selecciona una tarea'}</option>{saved.map((item) => <option key={item.project.id} value={item.project.id}>{item.project.name}</option>)}</select></label>
         <button disabled={busy || loading} onClick={() => void refreshProjects()}>Actualizar lista</button>
-        <button disabled={busy} onClick={() => { if (window.confirm('Se sustituirá la tarea abierta. ¿Continuar?')) { setProject(newProject()); setSavedVersion(null); setSceneIndex(0); setSelectedId(null); setMessage(''); } }}>Nueva tarea</button>
+        <button disabled={busy} onClick={() => { if (window.confirm('Se sustituirá la tarea abierta. ¿Continuar?')) { resetProject(newProject()); setSavedVersion(null); setSceneIndex(0); setSelectedId(null); setMessage(''); } }}>Nueva tarea</button>
         <button disabled={busy || loading} onClick={() => void saveProject()}>Guardar</button>
         <button disabled={busy || !savedVersion} onClick={() => void removeProject()}>Eliminar tarea</button>
       </div>
@@ -297,6 +329,10 @@ function EditorDeTareas() {
           </fieldset>
         </aside>
         <div className="task-editor-workspace">
+          <div className="task-workspace-toolbar">
+            <strong>Pizarra táctica</strong>
+            <button type="button" disabled={busy || history.past.length === 0} onClick={undo} title="Deshacer el último cambio">↶ Deshacer</button>
+          </div>
           <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} aria-label="Campo de entrenamiento. Selecciona y arrastra los elementos." onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }} />
           <p>Selecciona y arrastra los elementos dentro del campo. Duplica una escena para conservar sus elementos y cambiar sus posiciones.</p>
           <div className="task-scenes">
@@ -324,7 +360,8 @@ function EditorDeTareas() {
             <label>Color principal<input type="color" value={selected.color} onChange={(event) => updateElement(selected.id, { color: event.target.value })} /></label>
             {(selected.kind === 'ficha' || selected.kind === 'jugador') && <label>Color secundario<input type="color" value={selected.secondColor} onChange={(event) => updateElement(selected.id, { secondColor: event.target.value })} /></label>}
             {(selected.kind === 'texto' || selected.kind === 'ficha' || selected.kind === 'jugador') && <label>{selected.kind === 'texto' ? 'Texto' : 'Número'}<input value={selected.text} maxLength={selected.kind === 'texto' ? 100 : 3} onChange={(event) => updateElement(selected.id, { text: event.target.value })} /></label>}
-            {(selected.kind === 'linea' || selected.kind === 'curva') && <label className="task-check"><input type="checkbox" checked={selected.dashed} onChange={(event) => updateElement(selected.id, { dashed: event.target.checked })} /> Línea discontinua</label>}
+            {(selected.kind === 'linea' || selected.kind === 'curva' || selected.kind === 'flecha') && <label>Estilo de línea<select value={selected.dashed ? 'discontinua' : 'continua'} onChange={(event) => updateElement(selected.id, { dashed: event.target.value === 'discontinua' })}><option value="continua">Continua</option><option value="discontinua">Discontinua</option></select></label>}
+            <button type="button" onClick={() => { const copy = duplicateElement(selected); updateScene((s) => ({ ...s, elements: [...s.elements, copy] })); setSelectedId(copy.id); }}>Duplicar elemento</button>
             <button type="button" onClick={() => { updateScene((s) => ({ ...s, elements: s.elements.filter((item) => item.id !== selected.id) })); setSelectedId(null); }}>Eliminar elemento</button>
           </fieldset> : <p>Selecciona un elemento del campo para editarlo.</p>}
         </aside>

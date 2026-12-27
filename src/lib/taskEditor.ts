@@ -1,5 +1,5 @@
 export type FieldKind = 'completo' | 'medio' | 'areas' | 'sin-marcas' | 'cuadrado' | 'rectangulo' | 'triangulo' | 'circulo' | 'pentagono' | 'hexagono' | 'octogono';
-export type ElementKind = 'ficha' | 'jugador' | 'balon' | 'porteria' | 'miniporteria' | 'valla' | 'pica' | 'cono' | 'chino' | 'muneco' | 'cuadrado' | 'rectangulo' | 'triangulo' | 'circulo' | 'pentagono' | 'hexagono' | 'octogono' | 'linea' | 'curva' | 'texto';
+export type ElementKind = 'ficha' | 'jugador' | 'balon' | 'porteria' | 'miniporteria' | 'valla' | 'pica' | 'cono' | 'chino' | 'muneco' | 'cuadrado' | 'rectangulo' | 'triangulo' | 'circulo' | 'pentagono' | 'hexagono' | 'octogono' | 'linea' | 'curva' | 'flecha' | 'texto';
 export type EditorElement = {
   id: string;
   kind: ElementKind;
@@ -16,6 +16,22 @@ export type EditorElement = {
 };
 export type Scene = { id: string; name: string; field: FieldKind; surface: 'verde' | 'blanco'; elements: EditorElement[] };
 export type TaskProject = { id: string; name: string; transitionSeconds: number; scenes: Scene[] };
+export type ProjectHistory = { current: TaskProject; past: TaskProject[] };
+
+export function editProject(history: ProjectHistory, update: (project: TaskProject) => TaskProject, record = true): ProjectHistory {
+  const next = update(history.current);
+  if (next === history.current) return history;
+  return { current: next, past: record ? [...history.past.slice(-99), history.current] : history.past };
+}
+
+export function undoProject(history: ProjectHistory): ProjectHistory {
+  if (!history.past.length) return history;
+  return { current: history.past[history.past.length - 1], past: history.past.slice(0, -1) };
+}
+
+export function duplicateElement(item: EditorElement): EditorElement {
+  return { ...item, id: newId(), x: item.x > WIDTH - 40 ? item.x - 30 : item.x + 30, y: item.y > HEIGHT - 40 ? item.y - 30 : item.y + 30 };
+}
 
 export const WIDTH = 1000;
 export const HEIGHT = 650;
@@ -71,10 +87,8 @@ function shape(ctx: CanvasRenderingContext2D, kind: string, w: number, h: number
 function drawField(ctx: CanvasRenderingContext2D, scene: Scene) {
   ctx.fillStyle = scene.surface === 'verde' ? '#3d9952' : '#ffffff';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
-  if (scene.surface === 'verde') {
-    ctx.fillStyle = 'rgba(255,255,255,.07)';
-    for (let x = 0; x < WIDTH; x += 200) ctx.fillRect(x, 0, 100, HEIGHT);
-  }
+  ctx.fillStyle = scene.surface === 'verde' ? 'rgba(255,255,255,.07)' : '#f1f3f2';
+  for (let x = 0; x < WIDTH; x += 200) ctx.fillRect(x, 0, 100, HEIGHT);
   if (scene.field === 'sin-marcas') return;
   ctx.strokeStyle = scene.surface === 'verde' ? '#ffffff' : '#333333';
   ctx.lineWidth = 3;
@@ -89,18 +103,49 @@ function drawField(ctx: CanvasRenderingContext2D, scene: Scene) {
     return;
   }
   const left = 40, top = 40, w = 920, h = 570;
+  const right = left + w, bottom = top + h, centerY = top + h / 2;
   ctx.strokeRect(left, top, w, h);
   if (scene.field === 'completo') {
     ctx.beginPath(); ctx.moveTo(500, top); ctx.lineTo(500, top + h); ctx.stroke();
     ctx.beginPath(); ctx.arc(500, 325, 85, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.beginPath(); ctx.arc(500, centerY, 3.5, 0, Math.PI * 2); ctx.fill();
   } else if (scene.field === 'medio') {
     ctx.beginPath(); ctx.arc(left, 325, 85, -Math.PI / 2, Math.PI / 2); ctx.stroke();
   }
+  const depth = scene.field === 'areas' ? w / 2 : 145;
+  const areaHeight = scene.field === 'areas' ? 460 : 290;
+  const goalDepth = depth / 3;
+  const goalHeight = scene.field === 'areas' ? 210 : 150;
+  const spotDistance = depth * 11 / 16.5;
+  const arcRadius = depth * 9.15 / 16.5;
+  const arcAngle = Math.acos((depth - spotDistance) / arcRadius);
+  const drawPenaltyArea = (side: 'left' | 'right') => {
+    const isLeft = side === 'left';
+    const goalLine = isLeft ? left : right;
+    const spot = goalLine + (isLeft ? spotDistance : -spotDistance);
+    ctx.strokeRect(isLeft ? left : right - depth, centerY - areaHeight / 2, depth, areaHeight);
+    ctx.strokeRect(isLeft ? left : right - goalDepth, centerY - goalHeight / 2, goalDepth, goalHeight);
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.beginPath(); ctx.arc(spot, centerY, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.arc(spot, centerY, arcRadius, isLeft ? -arcAngle : Math.PI - arcAngle, isLeft ? arcAngle : Math.PI + arcAngle);
+    ctx.stroke();
+  };
+  if (scene.field !== 'medio') drawPenaltyArea('left');
+  drawPenaltyArea('right');
+  const cornerRadius = 12;
+  ctx.beginPath();
   if (scene.field !== 'medio') {
-    ctx.strokeRect(left, 180, 145, 290); ctx.strokeRect(left, 250, 55, 150);
+    ctx.arc(left, top, cornerRadius, 0, Math.PI / 2);
+    ctx.moveTo(left, bottom - cornerRadius);
+    ctx.arc(left, bottom, cornerRadius, -Math.PI / 2, 0);
   }
-  ctx.strokeRect(left + w - 145, 180, 145, 290);
-  ctx.strokeRect(left + w - 55, 250, 55, 150);
+  ctx.moveTo(right, top + cornerRadius);
+  ctx.arc(right, top, cornerRadius, Math.PI / 2, Math.PI);
+  ctx.moveTo(right - cornerRadius, bottom);
+  ctx.arc(right, bottom, cornerRadius, Math.PI, Math.PI * 1.5);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -113,43 +158,65 @@ function drawElement(ctx: CanvasRenderingContext2D, item: EditorElement) {
   ctx.strokeStyle = item.color;
   ctx.fillStyle = item.color;
   ctx.setLineDash(item.dashed ? [10, 7] : []);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   const k = item.kind;
   if (k === 'ficha') {
+    ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 7; ctx.shadowOffsetY = 3;
     ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.shadowOffsetY = 0;
     ctx.strokeStyle = item.secondColor; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 1.5; ctx.stroke();
     if (item.text) { ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 3; ctx.font = 'bold 19px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.strokeText(item.text, 0, 1); ctx.fillText(item.text, 0, 1); }
   } else if (k === 'jugador') {
     ctx.setLineDash([]);
-    ctx.fillStyle = '#e5b48d'; ctx.beginPath(); ctx.arc(0, -26, 10, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#202632'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-7, 18); ctx.lineTo(-11, 38); ctx.moveTo(7, 18); ctx.lineTo(11, 38); ctx.stroke();
-    ctx.fillStyle = item.color; ctx.fillRect(-15, -15, 30, 34);
-    ctx.fillStyle = item.secondColor; ctx.fillRect(-4, -15, 8, 34);
-    ctx.strokeStyle = item.color; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(-13, -10); ctx.lineTo(-23, 8); ctx.moveTo(13, -10); ctx.lineTo(23, 8); ctx.stroke();
+    ctx.fillStyle = '#d9a77f'; ctx.strokeStyle = '#49382f'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, -27, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#303d4b'; ctx.fillRect(-13, 14, 26, 10);
+    ctx.strokeStyle = '#d9a77f'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-7, 23); ctx.lineTo(-9, 35); ctx.moveTo(7, 23); ctx.lineTo(9, 35); ctx.stroke();
+    ctx.strokeStyle = '#1c2731'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-9, 35); ctx.lineTo(-12, 39); ctx.moveTo(9, 35); ctx.lineTo(12, 39); ctx.stroke();
+    ctx.fillStyle = item.color; ctx.strokeStyle = '#26323a'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-12, -16); ctx.lineTo(-21, -11); ctx.lineTo(-25, 1); ctx.lineTo(-19, 4); ctx.lineTo(-14, -3); ctx.lineTo(-13, 15); ctx.lineTo(13, 15); ctx.lineTo(14, -3); ctx.lineTo(19, 4); ctx.lineTo(25, 1); ctx.lineTo(21, -11); ctx.lineTo(12, -16); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = item.secondColor; ctx.fillRect(-3, -15, 6, 29);
+    ctx.strokeStyle = item.secondColor; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-5, -16); ctx.lineTo(0, -12); ctx.lineTo(5, -16); ctx.stroke();
     if (item.text) { ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 3; ctx.strokeText(item.text, 0, 3); ctx.fillText(item.text, 0, 3); }
   } else if (k === 'balon') {
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#222'; polygon(ctx, 5, 6, 6); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#26313c'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#26313c'; polygon(ctx, 5, 6, 6); ctx.fill();
+    ctx.beginPath(); for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + i * Math.PI * 2 / 5; ctx.moveTo(Math.cos(a) * 6, Math.sin(a) * 6); ctx.lineTo(Math.cos(a) * 14, Math.sin(a) * 14); } ctx.stroke();
   } else if (k === 'porteria' || k === 'miniporteria') {
-    ctx.strokeStyle = '#303947'; ctx.lineWidth = 4;
+    ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.strokeStyle = '#465665'; ctx.lineWidth = 3;
     const w = k === 'porteria' ? 100 : 55;
-    ctx.strokeRect(-w / 2, -16, w, 32);
-    ctx.lineWidth = 1; for (let x = -w / 2 + 10; x < w / 2; x += 10) { ctx.beginPath(); ctx.moveTo(x, -16); ctx.lineTo(x, 16); ctx.stroke(); }
+    ctx.fillRect(-w / 2, -16, w, 32); ctx.strokeRect(-w / 2, -16, w, 32);
+    ctx.strokeStyle = 'rgba(70,86,101,.5)'; ctx.lineWidth = 1;
+    ctx.beginPath(); for (let x = -w / 2 + 10; x < w / 2; x += 10) { ctx.moveTo(x, -16); ctx.lineTo(x, 16); }
+    for (let y = -8; y < 16; y += 8) { ctx.moveTo(-w / 2, y); ctx.lineTo(w / 2, y); } ctx.stroke();
   } else if (k === 'valla') {
-    ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-30, 10); ctx.lineTo(-30, -10); ctx.lineTo(30, -10); ctx.lineTo(30, 10); ctx.stroke();
+    ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-30, 12); ctx.lineTo(-30, -10); ctx.lineTo(30, -10); ctx.lineTo(30, 12); ctx.stroke();
+    ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-37, 12); ctx.lineTo(-23, 12); ctx.moveTo(23, 12); ctx.lineTo(37, 12); ctx.stroke();
   } else if (k === 'pica') {
-    ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(0, 30); ctx.stroke();
+    ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(0, 26); ctx.stroke();
+    ctx.fillStyle = '#26313c'; ctx.beginPath(); ctx.ellipse(0, 28, 12, 4, 0, 0, Math.PI * 2); ctx.fill();
   } else if (k === 'cono') {
-    ctx.beginPath(); ctx.moveTo(0, -24); ctx.lineTo(20, 20); ctx.lineTo(-20, 20); ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-11, 5); ctx.lineTo(11, 5); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 20, 23, 6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, -24); ctx.lineTo(17, 18); ctx.quadraticCurveTo(0, 24, -17, 18); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-9, 2); ctx.lineTo(9, 2); ctx.stroke();
   } else if (k === 'chino') {
     ctx.beginPath(); ctx.ellipse(0, 0, 22, 10, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, -2, 5, 2, 0, 0, Math.PI * 2); ctx.stroke();
   } else if (k === 'muneco') {
-    ctx.beginPath(); ctx.arc(0, -20, 9, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(-13, -10, 26, 35);
-    ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-24, 0); ctx.lineTo(24, 0); ctx.moveTo(-9, 25); ctx.lineTo(-15, 38); ctx.moveTo(9, 25); ctx.lineTo(15, 38); ctx.stroke();
-  } else if (k === 'linea' || k === 'curva') {
+    ctx.beginPath(); ctx.arc(0, -23, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-15, -12); ctx.quadraticCurveTo(0, -17, 15, -12); ctx.lineTo(12, 22); ctx.lineTo(-12, 22); ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-22, -4); ctx.lineTo(22, -4); ctx.moveTo(-8, 22); ctx.lineTo(-14, 36); ctx.moveTo(8, 22); ctx.lineTo(14, 36); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.65)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-8, 3); ctx.lineTo(8, 3); ctx.moveTo(-8, 10); ctx.lineTo(8, 10); ctx.stroke();
+  } else if (k === 'linea' || k === 'curva' || k === 'flecha') {
     ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-65, 0);
     if (k === 'curva') ctx.quadraticCurveTo(0, -65, 65, 0); else ctx.lineTo(65, 0);
     ctx.stroke();
+    if (k === 'flecha') {
+      ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(65, 0); ctx.lineTo(45, -11); ctx.moveTo(65, 0); ctx.lineTo(45, 11); ctx.stroke();
+    }
   } else if (k === 'texto') {
     ctx.font = 'bold 24px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(item.text || 'Texto', 0, 0);
   } else {
@@ -166,7 +233,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene, selectedI
     drawElement(ctx, item);
     if (selectedId === item.id) {
       ctx.save(); ctx.strokeStyle = '#ffdb4d'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
-      ctx.strokeRect(item.x - 42 * item.size, item.y - 42 * item.size, 84 * item.size, 84 * item.size); ctx.restore();
+      ctx.translate(item.x, item.y); ctx.rotate(item.rotation * Math.PI / 180);
+      const wide = ['linea', 'curva', 'flecha', 'rectangulo', 'triangulo', 'pentagono', 'hexagono', 'octogono', 'texto', 'porteria'].includes(item.kind);
+      const halfWidth = (wide ? 75 : 42) * item.size;
+      ctx.strokeRect(-halfWidth, -48 * item.size, 2 * halfWidth, 96 * item.size); ctx.restore();
     }
   }
 }
