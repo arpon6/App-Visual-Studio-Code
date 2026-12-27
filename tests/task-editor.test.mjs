@@ -50,6 +50,12 @@ function recordingContext() {
   const ctx = new Proxy({}, {
     get(target, key) {
       if (key in target) return target[key];
+      if (key === 'createRadialGradient' || key === 'createLinearGradient') {
+        return (...args) => {
+          calls.push([key, ...args]);
+          return { addColorStop: (...stop) => calls.push(['addColorStop', ...stop]) };
+        };
+      }
       return (...args) => calls.push([key, ...args]);
     },
     set(target, key, value) { target[key] = value; calls.push(['set', key, value]); return true; },
@@ -78,12 +84,50 @@ test('las dos áreas enfrentadas se encuentran en el centro y tienen puntos y se
   assert.equal(arcs.filter((call) => call[3] === 12).length, 4);
 });
 
+test('los campos completos y de áreas tienen dos porterías y el medio campo una, en ambas superficies', () => {
+  for (const surface of ['verde', 'blanco']) {
+    for (const [field, expectedX] of [['completo', [16, 960]], ['areas', [16, 960]], ['medio', [960]], ['sin-marcas', []]]) {
+      const { ctx, calls } = recordingContext();
+      drawScene(ctx, { ...first, field, surface, elements: [] });
+      const goals = calls.filter((call) => call[0] === 'strokeRect' && call[3] === 24);
+      assert.deepEqual(goals.map((goal) => goal[1]), expectedX, `${field}, ${surface}`);
+      for (const goal of goals) assert.ok(Math.abs(goal[2] + goal[4] / 2 - 325) < 0.001);
+    }
+  }
+});
+
+test('las semilunas de áreas enfrentadas son más pequeñas y conectan con el borde del área', () => {
+  const { ctx, calls } = recordingContext();
+  drawScene(ctx, { ...first, field: 'areas', elements: [] });
+  const arcs = calls.filter((call) => call[0] === 'arc' && call[3] > 100);
+  const originalRadius = 460 * 9.15 / 16.5;
+  assert.equal(arcs.length, 2);
+  for (const arc of arcs) {
+    assert.ok(arc[3] < originalRadius);
+    const edgeX = arc[1] + arc[3] * Math.cos(arc[4]);
+    assert.ok(Math.abs(edgeX - 500) < 0.001);
+  }
+});
+
 test('una flecha discontinua conserva la punta continua', () => {
   const { ctx, calls } = recordingContext();
   drawScene(ctx, { ...first, field: 'sin-marcas', elements: [{ ...player, kind: 'flecha', dashed: true }] });
   assert.ok(calls.some((call) => call[0] === 'setLineDash' && call[1].join(',') === '10,7'));
   assert.ok(calls.some((call) => call[0] === 'setLineDash' && call[1].length === 0));
   assert.ok(calls.some((call) => call[0] === 'lineTo' && call[1] === 45 && call[2] === -11));
+});
+
+test('el balón, las porterías y el muñeco se dibujan en el lienzo conservando las transformaciones y el color', () => {
+  for (const kind of ['balon', 'porteria', 'miniporteria', 'muneco']) {
+    const { ctx, calls } = recordingContext();
+    drawScene(ctx, { ...first, field: 'sin-marcas', elements: [{ ...player, kind, color: '#ff5522', size: 2, rotation: 90 }] });
+    assert.ok(calls.some((call) => call[0] === 'translate' && call[1] === 100 && call[2] === 200), kind);
+    assert.ok(calls.some((call) => call[0] === 'rotate' && call[1] === Math.PI / 2), kind);
+    assert.ok(calls.some((call) => call[0] === 'scale' && call[1] === 2 && call[2] === 2), kind);
+    if (kind === 'balon') assert.ok(calls.some((call) => call[0] === 'createRadialGradient'));
+    if (kind === 'muneco') assert.ok(calls.some((call) => call[0] === 'addColorStop' && call[2] === '#ff5522'));
+    if (kind === 'porteria' || kind === 'miniporteria') assert.ok(calls.filter((call) => call[0] === 'lineTo').length > 15);
+  }
 });
 
 test('duplicar crea un elemento independiente y deshacer revierte un arrastre agrupado', () => {
