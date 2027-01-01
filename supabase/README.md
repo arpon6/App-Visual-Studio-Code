@@ -2,6 +2,13 @@
 
 Esta carpeta contiene los scripts necesarios para migrar datos del proyecto antiguo al nuevo.
 
+## Sincronización del Repositorio ABP
+
+Si el guardado muestra `there is no unique or exclusion constraint matching the on conflict specification`,
+ejecuta `match-plans-title-unique.sql` en SQL Editor del mismo proyecto Supabase que utiliza la aplicación.
+El script añade la restricción necesaria para sincronizar las pizarras entre dispositivos. No borra datos:
+si detecta títulos duplicados, se detiene y los deja intactos para revisarlos antes.
+
 ## Estadísticas de partidos
 
 Para activar las asistencias y tarjetas rojas, ejecuta `estadisticas-asistencias-rojas.sql`
