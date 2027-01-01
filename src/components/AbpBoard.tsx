@@ -733,7 +733,11 @@ export function AbpSection({ title, badge, storageKey, supabaseTitle, players, r
       } catch (error) {
         console.error('Error guardando pizarra ABP:', supabaseTitle, error);
         if (localStorage.getItem(`${storageKey}__draft_updated_at`) === draftUpdatedAt) {
-          setSaveError('No se pudo guardar en la nube. La copia local se conserva.');
+          const errorMessage = error && typeof error === 'object' && 'message' in error
+            && typeof error.message === 'string'
+            ? error.message
+            : 'Error desconocido';
+          setSaveError(`No se pudo guardar en la nube. La copia local se conserva. ${errorMessage}`);
         }
       } finally {
         if (localStorage.getItem(`${storageKey}__draft_updated_at`) === draftUpdatedAt) {
@@ -834,7 +838,14 @@ export function AbpSection({ title, badge, storageKey, supabaseTitle, players, r
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {saving && <span className="tb-status tb-status--saving">Guardando…</span>}
           {saved && <span className="tb-status tb-status--saved">✓ Guardado</span>}
-          {saveError && <span className="rival-save-error">{saveError}</span>}
+          {saveError && (
+            <>
+              <span className="rival-save-error" role="alert">{saveError}</span>
+              <button className="btn" onClick={() => persist(boards)} disabled={saving}>
+                Reintentar sincronización
+              </button>
+            </>
+          )}
           {!readOnly && repoStorageKeys && repoStorageKeys.length > 0 && (
             <button className="btn" onClick={() => setShowRepoPicker(true)}>📂 Del repositorio</button>
           )}
